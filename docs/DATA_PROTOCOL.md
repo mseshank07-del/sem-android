@@ -14,19 +14,23 @@ The initial human-readable SD format will be one JSON object per line (JSON Line
 {
   "protocolVersion": 1,
   "nodeId": "pump-node-01",
+  "logId": "sdlog-2026-001",
   "bootId": "a1b2c3d4",
   "sequence": 42,
   "measuredAtMs": 1793370000000,
+  "uptimeMs": 127500,
+  "timeQuality": "phone-synchronised",
+  "storageStatus": "sd-confirmed",
   "metrics": [
-    {"key": "temperature", "value": 25.4, "unit": "C", "quality": "valid"},
-    {"key": "humidity", "value": 61.2, "unit": "percent", "quality": "valid"}
+    {"sensorId": "environment-01", "key": "temperature", "value": 25.4, "unit": "C", "quality": "valid"},
+    {"sensorId": "environment-01", "key": "humidity", "value": 61.2, "unit": "percent", "quality": "valid"}
   ]
 }
 ```
 
 ## Required identity
 
-The combination `(nodeId, bootId, sequence)` identifies one record. The Android database uses it as a uniqueness rule so replayed history does not create duplicates.
+The combination `(nodeId, logId, sequence)` identifies one SD record. The Android database uses it as a uniqueness rule so replayed history does not create duplicates. `bootId` separately shows which ESP32 startup produced the measurement.
 
 ## Firmware order of operations
 
@@ -57,5 +61,5 @@ The exact byte representation and checksum will be finalised only after measurin
 
 ## Time handling
 
-`measuredAtMs` is the acquisition time, not the phone receipt time. Until a reliable ESP32 clock source is selected, the record will also preserve boot-relative timing rather than inventing a wall-clock timestamp. The phone will separately store `receivedAtMs`.
+`measuredAtMs` is the acquisition time, not the phone receipt time. `timeQuality` states whether that time is trusted, phone-synchronised, estimated or unknown. Until a reliable ESP32 clock source is selected, `uptimeMs` and `bootId` preserve ordering without inventing a wall-clock timestamp. The phone separately stores `receivedAtMs`.
 

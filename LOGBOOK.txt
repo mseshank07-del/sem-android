@@ -60,3 +60,23 @@ Verification:
 Next step:
 - Install Android Studio for Apple silicon and generate the first native Android skeleton.
 -------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------
+Date: 30 October 2026
+Time: 22:38 IST
+Version: 0.1.0-planning
+
+Design refinement:
+- Added `logId` so records remain unique across SD logs and ESP32 restarts.
+- Added `sensorId` inside every metric so several sensors can report the same type of quantity without confusion.
+- Added boot uptime, time quality and explicit SD-storage status.
+- Set the planned phone uniqueness rule to `(nodeId, logId, sequence)` for safe replay and deduplication.
+
+Files changed:
+- docs/DATA_PROTOCOL.md
+- docs/PROJECT_PLAN.md
+- LOGBOOK.txt
+
+Verification:
+- Documentation-only change; no hardware result is claimed.
+-------------------------------------------------------------------------------

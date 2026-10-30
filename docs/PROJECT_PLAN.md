@@ -56,6 +56,7 @@ Acceptance: clean build, automated tests pass, APK opens without a network or la
 ### Version 0.2 — Data organs
 
 - Implement generic node, record and metric models.
+- Identify records by `(nodeId, logId, sequence)` and preserve boot/time-quality information.
 - Add Room local storage.
 - Save simulated records and restore them after app restart.
 - Add duplicate prevention using record identity.
