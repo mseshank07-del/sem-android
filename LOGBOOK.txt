@@ -35,8 +35,28 @@ Unresolved:
 - Android Studio is not installed yet.
 - No ESP32 or microSD hardware is currently available.
 - Galaxy M31 Android version has not yet been confirmed.
-- GitHub remote repository still needs creation/connection.
+- A separate private GitHub repository was created and connected.
 
 Next step:
 - Install/set up Android Studio, create the Kotlin/Compose skeleton and build the first debug APK using simulated data.
+-------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------
+Date: 30 October 2026
+Time: 22:36 IST
+Version: 0.1.0-planning
+
+Work completed:
+- Initialised SEM-Android as an independent Git repository using the main branch.
+- Created the private GitHub repository `mseshank07-del/sem-android`.
+- Connected the local repository to GitHub and pushed the first commit.
+- Updated the parent BTech project so it does not accidentally duplicate the nested SEM repository.
+
+Verification:
+- Local main branch tracks origin/main.
+- Initial documentation commit was pushed successfully.
+- Parent repository ignore change was separately committed and pushed.
+
+Next step:
+- Install Android Studio for Apple silicon and generate the first native Android skeleton.
 -------------------------------------------------------------------------------
