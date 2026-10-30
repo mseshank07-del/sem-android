@@ -1,0 +1,22 @@
+# Android Studio and Gradle
+.gradle/
+.idea/
+local.properties
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing files and secrets
+*.jks
+*.keystore
+keystore.properties
+*.properties.local
+
+# Operating-system files
+.DS_Store
+
+# Generated application packages
+*.apk
+*.aab
+

@@ -1,0 +1,42 @@
+SEM DEVELOPMENT LOGBOOK
+=======================
+
+All times use India Standard Time (IST). Every work session must append an entry containing the work performed, files changed, verification, unresolved items and next step.
+
+-------------------------------------------------------------------------------
+Date: 30 October 2026
+Time started: 22:34 IST
+Version: 0.1.0-planning
+
+Work completed:
+- Confirmed that SEM will be a new native Android project, not a conversion or wrapper of the existing Flask website.
+- Selected Kotlin + Jetpack Compose for the Android application.
+- Defined the required data path: sensor -> ESP32 -> microSD save confirmation -> BLE -> Android local database -> screen.
+- Designed a generic record envelope so new sensor metrics and nodes can be added later.
+- Defined staged development: skeleton, organs, tissues and skin.
+- Verified that the user's screenshot shows the official Android Studio page at developer.android.com/studio.
+- Verified this Mac uses Apple silicon (arm64); the correct Android Studio download is the Mac ARM package.
+
+Files added:
+- README.md
+- docs/PROJECT_PLAN.md
+- docs/DATA_PROTOCOL.md
+- LOGBOOK.txt
+- .gitignore
+
+Files changed outside this repository:
+- Parent project's .gitignore now excludes SEM-Android/ because SEM is maintained as a separate Git repository.
+
+Verification:
+- Documentation reviewed against the current website/BLE behaviour and the new user requirements.
+- No Android code, APK, ESP32 firmware or SD-card behaviour was created or claimed as working in this entry.
+
+Unresolved:
+- Android Studio is not installed yet.
+- No ESP32 or microSD hardware is currently available.
+- Galaxy M31 Android version has not yet been confirmed.
+- GitHub remote repository still needs creation/connection.
+
+Next step:
+- Install/set up Android Studio, create the Kotlin/Compose skeleton and build the first debug APK using simulated data.
+-------------------------------------------------------------------------------
