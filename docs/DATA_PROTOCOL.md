@@ -38,7 +38,7 @@ The combination `(nodeId, logId, sequence)` identifies one SD record. The Androi
 2. Validate the reading and create the record.
 3. Append the complete record to the SD log.
 4. Apply the chosen flush policy.
-5. Read or retain the exact successfully saved record.
+5. Read the exact successfully saved record back from the SD log, as required for this project.
 6. Send it through BLE with an SD-confirmed status.
 7. Keep it available for later history recovery until the phone acknowledges it.
 

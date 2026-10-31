@@ -6,12 +6,16 @@ The first working system will record a sensor sample to the ESP32's microSD card
 
 ## Current status
 
-Version: `0.1.0-planning`
+Version: `0.1.0` — skeleton
 
 - A separate native Android project has been started.
 - The architectural plan and first data-contract proposal are documented.
 - No ESP32 or microSD hardware is currently available, so hardware behaviour is not claimed as verified.
-- Android application code and an APK have not been generated yet.
+- The native Kotlin/Compose app builds into a debug APK.
+- Start/Stop demo generates clearly labelled temperature/humidity samples every two seconds.
+- Four unit tests verify record identity, future sensor support and honest simulation status.
+- One emulator screen test passes on Android 17; lint has zero errors. The physical Galaxy M31 still needs an installation test.
+- Demo records are currently held in memory. Phone database and BLE are subsequent stages.
 - The existing Flask website is a reference only; SEM will not wrap or depend on it.
 
 ## Planned data flow
@@ -39,7 +43,13 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) and [docs/DATA_PROTOCOL.md](doc
 - Android ViewModel and coroutines
 - Room database
 - Android BLE APIs behind a replaceable data-source interface
-- Minimum supported Android version to be fixed during project generation after confirming the Galaxy M31 Android version
+- Android 8.0 / API 26 minimum; Android 12 on the Galaxy M31 is within the supported range
+
+## Open and build
+
+Open this folder in Android Studio. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for build, emulator and phone instructions.
+
+The debug package is generated at `app/build/outputs/apk/debug/app-debug.apk` and is excluded from Git. No laptop server or internet connection is needed to run the installed demo.
 
 ## Project rules
 

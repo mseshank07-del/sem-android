@@ -1,0 +1,67 @@
+SEM SESSION LOG — 31 October 2026, started 10:54 IST
+===================================================
+
+Scope: Version 0.1 skeleton only, after the user completed Android Studio setup.
+
+Environment confirmed:
+- Android Studio Rabbit 2, 2026.2.2, Apple silicon.
+- Bundled Java 25.0.4.
+- Existing SDK API 37 and emulator.
+- Installed compatible SDK API 36 for the pinned AGP 9.0.1 build.
+- Gradle 9.1.0 wrapper, verified distribution SHA-256.
+- A mirror copy of Gradle was checked against the official Gradle SHA-256 before use.
+- No physical phone, ESP32 or SD card is connected for verification.
+
+Files added:
+- settings.gradle.kts, build.gradle.kts, gradle.properties: reproducible Android project configuration.
+- gradlew, gradlew.bat, gradle/wrapper/: Gradle launchers and pinned wrapper.
+- app/build.gradle.kts: application ID, API levels, dependencies and testing.
+- app/src/main/AndroidManifest.xml and res/values/: minimal application definition.
+- app/src/main/java/com/mseshank/sem/MainActivity.kt: plain Compose status screen and demo controls.
+- domain/model/SensorRecord.kt: generic metrics, record identity and simulation status validation.
+- domain/repository/ReadingSource.kt: replaceable source contract for future BLE.
+- data/simulated/SimulatedReadingSource.kt: labelled deterministic readings every two seconds.
+- ui/SemViewModel.kt: state and start/stop ownership.
+- app/src/test/: four meaningful model/identity/validation tests.
+- app/src/androidTest/: emulator screen start/stop test.
+- docs/DEVELOPMENT.md: how to open, build and test.
+- This timestamped session log.
+
+Files updated:
+- README.md: actual skeleton status, minimum API and build output location.
+- .gitignore: ignore generated Kotlin cache.
+- docs/DATA_PROTOCOL.md: clarify SD readback is required before BLE transfer.
+- LOGBOOK.txt: append dated work record.
+- Removed empty app/.gitkeep now that application files exist.
+- local.properties created locally; excluded from Git because SDK paths differ by computer.
+
+Behaviour:
+- Opens with no hardware connected and no fabricated hardware reading.
+- Start demo generates clearly labelled temperature/humidity samples.
+- Stop demo stops generation and keeps the latest sample visible.
+- Simulation cannot claim successful physical SD storage.
+- Any future metric can use the same record model, including another node/sensor.
+- No internet or Bluetooth access is needed by this version.
+- Data is intentionally in memory; Room persistence belongs to the next milestone.
+
+Verification so far:
+- Debug APK compilation passed.
+- Four unit tests passed.
+- APK signature verification passed.
+- APK metadata confirms com.mseshank.sem, version 0.1.0, minSdk 26 and targetSdk 36.
+- Initial emulator test failed inside old Espresso before app interaction.
+- Updated runner to 1.7.0 and Espresso to 3.7.0 using Google's release notes for the InputManager fix.
+- Final emulator screen test passed on Android 17/API 37: 1 test, 0 failures.
+- Android lint passed with 0 errors and 10 warnings (newer SDK/build/dependency versions, backup configuration and missing final icon). These remain release/polish tasks.
+- Git whitespace check passed.
+
+Completed: 31 October 2026, 11:06 IST.
+Debug APK: app/build/outputs/apk/debug/app-debug.apk
+SHA-256: 840ce6d5a3ad4fc465c650114869a9cfc7f7ded6dadf0f63ca66ba5c6c35fc7b
+
+Official references:
+https://developer.android.com/build/releases/agp-9-0-0-release-notes
+https://developer.android.com/jetpack/androidx/releases/compose-kotlin
+https://developer.android.com/jetpack/androidx/releases/test
+
+Next: review this skeleton on the Samsung Galaxy M31, then add phone storage as a separate version.

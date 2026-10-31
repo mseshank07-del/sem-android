@@ -80,3 +80,46 @@ Files changed:
 Verification:
 - Documentation-only change; no hardware result is claimed.
 -------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------
+Date: 31 October 2026
+Time: 10:54–11:06 IST
+Version: 0.1.0 — skeleton
+
+Work completed:
+- Verified Android Studio and SDK installation.
+- Created the native Kotlin/Compose application with package com.mseshank.sem.
+- Added a minimal screen and Start/Stop demo controls.
+- Added generic record/metric models and a ReadingSource interface for future BLE.
+- Added clearly labelled simulated readings at a two-second interval.
+- Generated a verified Gradle wrapper and debug APK.
+- Installed SDK API 36 to match the pinned build tools; minimum Android is API 26.
+- Added developer instructions and a separate timestamped session log.
+- Updated Android test libraries after the old test stack failed on the Android 17 emulator.
+
+Changed/added code:
+- MainActivity.kt: Compose screen, scrolling and simulation labels.
+- ui/SemViewModel.kt: application state and start/stop jobs.
+- domain/model/SensorRecord.kt: record identity, generic measurements and validation.
+- domain/repository/ReadingSource.kt: replaceable data source.
+- data/simulated/SimulatedReadingSource.kt: generated samples with simulation status.
+- app/src/test/: record-model tests.
+- app/src/androidTest/: screen behaviour test.
+- Gradle configuration, wrapper, manifest and resources.
+- README.md, docs/DEVELOPMENT.md, docs/DATA_PROTOCOL.md and .gitignore.
+- Full file/accounting details: LOG_FILES/2026-10-31_1054_skeleton.txt.
+
+Verification:
+- Debug APK built successfully and signature verified.
+- 4 unit tests passed.
+- 1 emulator screen test passed on Android 17/API 37.
+- Android lint completed: 0 errors, 10 warnings about newer SDK/dependency versions, backup configuration and the placeholder icon. These are documented release/polish tasks.
+- No physical Galaxy M31, BLE, SD card or sensor accuracy test was performed.
+
+APK:
+app/build/outputs/apk/debug/app-debug.apk
+SHA-256: 840ce6d5a3ad4fc465c650114869a9cfc7f7ded6dadf0f63ca66ba5c6c35fc7b
+
+Next step:
+- Install and review this skeleton on the Galaxy M31 before adding the local database.
+-------------------------------------------------------------------------------
