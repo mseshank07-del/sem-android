@@ -1,0 +1,9 @@
+SEM PHONE INSTALLATION — 1 November 2026, 17:31 IST
+
+Connected the user's Samsung Galaxy M31 (SM-M315F) using USB debugging.
+Confirmed Android 12 / API 31.
+Installed the existing SEM 0.1.0 debug APK and launched MainActivity.
+Android reported SEM as the resumed, visible activity and package version 0.1.0.
+No source code or firmware was changed. This confirms installation and launch only;
+the user still needs to exercise Start demo and Stop demo on the physical phone.
+The values are simulated; no ESP32, BLE or SD-card integration was tested.

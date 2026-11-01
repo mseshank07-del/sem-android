@@ -1,6 +1,11 @@
 SEM DEVELOPMENT LOGBOOK
 =======================
 
+1 November 2026, 17:31 IST — Installed SEM 0.1.0 on the Samsung Galaxy M31
+(Android 12) and confirmed that the app launched as the visible activity.
+No code changed. The on-phone Start/Stop demo still needs user verification.
+Details: LOG_FILES/2026-11-01_1731_phone_install.txt.
+
 All times use India Standard Time (IST). Every work session must append an entry containing the work performed, files changed, verification, unresolved items and next step.
 
 -------------------------------------------------------------------------------
