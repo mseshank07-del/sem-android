@@ -15,7 +15,7 @@ Version: `0.1.0` — skeleton
 - Start/Stop demo generates clearly labelled temperature/humidity samples every two seconds.
 - Four unit tests verify record identity, future sensor support and honest simulation status.
 - One emulator screen test passes on Android 17; lint has zero errors. The physical Galaxy M31 still needs an installation test.
-- Demo records are currently held in memory. Phone database and BLE are subsequent stages.
+- Demo records are now saved in a small phone-local SQLite store. BLE and SD-card input are subsequent stages.
 - The existing Flask website is a reference only; SEM will not wrap or depend on it.
 
 ## Planned data flow
@@ -41,7 +41,7 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) and [docs/DATA_PROTOCOL.md](doc
 - Kotlin
 - Jetpack Compose
 - Android ViewModel and coroutines
-- Room database
+- Android SQLite local database (kept dependency-free for the current built-in Kotlin toolchain)
 - Android BLE APIs behind a replaceable data-source interface
 - Android 8.0 / API 26 minimum; Android 12 on the Galaxy M31 is within the supported range
 

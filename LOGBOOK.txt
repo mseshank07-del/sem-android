@@ -128,3 +128,12 @@ SHA-256: 840ce6d5a3ad4fc465c650114869a9cfc7f7ded6dadf0f63ca66ba5c6c35fc7b
 Next step:
 - Install and review this skeleton on the Galaxy M31 before adding the local database.
 -------------------------------------------------------------------------------
+2026-11-01 (IST) — Version 0.2 local storage implemented
+- Added a generic phone-local SQLite store with a composite record identity (node, log, sequence).
+- Demo samples are saved when generated; replayed records are ignored instead of duplicated.
+- Updated the screen to show the number of records saved on the phone.
+- Kept simulation labels and SD-confirmation safeguards unchanged.
+- Verification: `./gradlew testDebugUnitTest lintDebug assembleDebug` passed; lint has no errors.
+- Physical reinstall was not possible in this session because the previously connected Galaxy M31 was not visible to ADB. APK is ready at `app/build/outputs/apk/debug/app-debug.apk`.
+- Next: reconnect the phone and verify save/restore across app restart, then begin BLE protocol work.
+

@@ -1,0 +1,17 @@
+SEM work log — 2026-11-01 (IST)
+
+Work completed:
+- Implemented Version 0.2 local phone storage.
+- Added `LocalReadingRepository` backed by Android SQLite.
+- Added duplicate prevention with `(node_id, log_id, sequence)` as the primary key.
+- Connected the ViewModel to save each simulated record and expose a saved-record count.
+- Updated README and project plan to document the dependency-free storage decision.
+
+Verification:
+- Unit tests passed.
+- Debug APK assembled successfully.
+- Debug lint passed with no errors.
+- Galaxy M31 was not available to ADB for reinstall at the end of this session.
+
+Next step:
+- Reconnect the phone, install the new APK, and test that saved records remain after app restart.

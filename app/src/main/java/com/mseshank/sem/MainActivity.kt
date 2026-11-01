@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import com.mseshank.sem.data.local.LocalReadingRepository
 import com.mseshank.sem.ui.SemViewModel
 import java.util.Locale
 
@@ -20,7 +22,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                val model: SemViewModel = viewModel()
+                val localRepository = androidx.compose.runtime.remember { LocalReadingRepository(applicationContext) }
+                val model: SemViewModel = viewModel(factory = object : ViewModelProvider.Factory {
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                        SemViewModel(localRepository) as T
+                })
                 val state by model.state.collectAsStateWithLifecycle()
                 Surface(Modifier.fillMaxSize()) {
                     Column(
@@ -35,6 +41,7 @@ class MainActivity : ComponentActivity() {
                             Text(if (state.running) "Stop demo" else "Start demo")
                         }
                         Text(if (state.running) "Demo running · every 2 seconds" else "Demo stopped")
+                        Text("Phone records saved: ${state.savedCount}")
                         state.latest?.let { record ->
                             Text("Node: ${record.id.nodeId} · Record: ${record.id.sequence}")
                             record.metrics.forEach { metric ->
@@ -43,7 +50,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Text("Sample type: simulated · SD confirmation: unavailable")
                         } ?: Text("Press Start demo to test the app.")
-                        Text("Next: phone storage, then Bluetooth and real SD records. Demo history resets when the app closes.")
+                        Text("Saved locally on this phone. Later, BLE records will use the same storage path.")
                     }
                 }
             }

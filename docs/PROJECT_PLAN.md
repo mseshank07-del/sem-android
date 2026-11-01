@@ -57,7 +57,7 @@ Acceptance: clean build, automated tests pass, APK opens without a network or la
 
 - Implement generic node, record and metric models.
 - Identify records by `(nodeId, logId, sequence)` and preserve boot/time-quality information.
-- Add Room local storage.
+- Add phone-local SQLite storage using Android's built-in database API.
 - Save simulated records and restore them after app restart.
 - Add duplicate prevention using record identity.
 - Keep UI deliberately simple.
