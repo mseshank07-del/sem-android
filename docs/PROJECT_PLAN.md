@@ -2,6 +2,8 @@
 
 Prepared: 30 October 2026 (IST)
 
+Current checkpoint (1 November 2026): Version 0.2.1 complete-message simulation implemented. Local persistence, restoration, deduplication, conflicts, field validation and existing-database upgrade have passed emulator checks. Original skeleton Start/Stop passed the user's Galaxy M31 test; this update awaits that phone becoming visible to ADB. Next: BLE framing and receiver transport preparation. Hardware SD readback and radio/latency verification remain pending.
+
 ## Goal
 
 Build a new native Android application named **SEM**. It will not convert or wrap the current Flask website. The website can be used as a visual and requirements reference only.
@@ -34,7 +36,7 @@ app/
   domain/repository/  interfaces used by the UI
   data/simulated/     fake records used before hardware is available
   data/ble/           Android BLE discovery, connection and messages
-  data/local/         Room entities, queries and migrations
+  data/local/         SQLite records, queries and migrations
   protocol/           payload parsing, validation and version handling
 ```
 
@@ -105,7 +107,7 @@ Acceptance: a planned disconnection creates recoverable history without duplicat
 Research will be performed only when the result changes an engineering decision:
 
 1. Before BLE implementation: official Android permission and connection guidance for the chosen SDK versions.
-2. Before local storage: current Room/Kotlin compatibility and migration guidance.
+2. Local storage: Android SQLite threading and migration guidance checked; retain the existing small SQLite store for this increment.
 3. Before ESP32 work: exact board pinout, SD module voltage/interface and Espressif SD reliability guidance.
 4. Before protocol finalisation: measured BLE MTU/throughput and failure recovery on the real Galaxy M31.
 5. Before background monitoring: Android background-execution and foreground-service requirements.

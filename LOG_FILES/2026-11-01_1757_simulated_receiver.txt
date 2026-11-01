@@ -1,0 +1,56 @@
+SEM SESSION LOG
+Date: 1 November 2026
+Time: 17:49–17:57 India Standard Time
+Version: 0.2.1
+
+Purpose:
+Prepare the Android receiver without ESP32/microSD hardware, preserving the agreed
+SD-first save/readback -> BLE -> phone architecture.
+
+Code added/changed:
+- protocol/RecordMessageCodec.kt: complete JSON encoding and validation of version,
+  identity, integer counters, time fields, storage claim, bounded metrics and finite values.
+- data/simulated/SimulatedMessageSource.kt: generated samples become messages that
+  enter the common receive path. Transport provenance keeps these records simulated.
+- domain/repository/RecordReceiver.kt: decode then persist; distinguish saved,
+  duplicate, conflicting identity, invalid input and storage failure.
+- data/local/LocalReadingRepository.kt: transactional deduplication/conflict handling,
+  snapshot/recent-history reload, background database work, explicit resource close,
+  schema version 2 migration preserving version 1 data.
+- domain/model/SensorRecord.kt: measurement time quality and consistency checks.
+- ui/SemViewModel.kt: load history, consume messages, serialise receiver operations,
+  expose saved/duplicate/rejected state, retain store across Activity recreation.
+- MainActivity.kt: version label, restored latest reading, saved timestamp, recent
+  history and two deliberate receiver-test buttons.
+- app/build.gradle.kts: versionCode 2, versionName 0.2.1.
+- ReceiverStorageTest.kt / SkeletonScreenTest.kt: real Android integration tests
+  and controls. Test databases are uniquely named and deleted after their tests.
+- README.md, docs/DATA_PROTOCOL.md, docs/DEVELOPMENT.md, docs/PROJECT_PLAN.md,
+  docs/RECEIVER_PRACTICE.md, LOGBOOK.txt: actual stage, limits and test instructions.
+
+Checks:
+1. testDebugUnitTest, lintDebug, assembleDebug, assembleDebugAndroidTest passed.
+2. 4 existing domain unit tests passed.
+3. 6 Android emulator tests passed:
+   - Save/reopen/duplicate/conflict preservation.
+   - 15 invalid message variants rejected without insertion; later valid input accepted.
+   - Simulation cannot gain real SD confirmation; hardware requires the storage claim.
+   - Different nodes, logs, future sensor metrics and measurement time round-trip.
+   - Actual version 1 database schema upgrades without losing old records.
+   - Screen Start/Stop, duplicate and incomplete-message controls work.
+4. Installed the final debug APK in the emulator and generated six records.
+   Force-stopped and relaunched SEM: count 6, last record #6, 25.6 C, 56.0% and
+   phone save time Nov 1, 2026 5:56:29 PM were unchanged; generation stayed stopped.
+5. Screenshot inspected at app/build/reports/sem-receiver.png (generated/ignored).
+6. Galaxy M31 not visible to ADB. No physical-phone installation is claimed.
+
+Build artifact:
+app/build/outputs/apk/debug/app-debug.apk (ignored by Git)
+
+Reference consulted:
+https://developer.android.com/training/data-storage/sqlite
+https://developer.android.com/topic/libraries/architecture/viewmodel/viewmodel-factories
+
+Pending:
+Phone acceptance of this build, BLE framing/reassembly, radio connection, SD hardware,
+actual SD readback proof, missing-record recovery, latency measurement and final design.

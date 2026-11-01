@@ -11,14 +11,23 @@ class SkeletonScreenTest {
 
     @Test fun demoStartsAndStopsWithoutClaimingHardwareData() {
         compose.onNodeWithText("Simulation only — no hardware connected").assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Start demo") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Start demo").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Node: demo-node-01", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Sample type: simulated · SD confirmation: unavailable").assertIsDisplayed()
-        compose.onNodeWithText("Stop demo").performClick()
-        compose.onNodeWithText("Demo stopped").assertIsDisplayed()
-        compose.onNodeWithText("Start demo").assertIsDisplayed()
+        compose.onNodeWithText("Sample type: simulated · SD confirmation: unavailable").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Stop demo").performScrollTo().performClick()
+        compose.onNodeWithText("Demo stopped").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Resend last record").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Duplicate ignored — saved count unchanged").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Test incomplete message").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Message rejected — incomplete or invalid data").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("This session · duplicates: 1 · rejected: 1").performScrollTo().assertIsDisplayed()
     }
 }

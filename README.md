@@ -6,16 +6,18 @@ The first working system will record a sensor sample to the ESP32's microSD card
 
 ## Current status
 
-Version: `0.1.0` — skeleton
+Version: `0.2.1` — simulated message receiver and saved history
 
 - A separate native Android project has been started.
 - The architectural plan and first data-contract proposal are documented.
 - No ESP32 or microSD hardware is currently available, so hardware behaviour is not claimed as verified.
 - The native Kotlin/Compose app builds into a debug APK.
-- Start/Stop demo generates clearly labelled temperature/humidity samples every two seconds.
-- Four unit tests verify record identity, future sensor support and honest simulation status.
-- One emulator screen test passes on Android 17; lint has zero errors. The physical Galaxy M31 still needs an installation test.
-- Demo records are now saved in a small phone-local SQLite store. BLE and SD-card input are subsequent stages.
+- Start/Stop demo sends clearly labelled temperature/humidity JSON messages every two seconds through a common decoder and receiver.
+- Complete records are validated and saved in a phone-local SQLite store. The latest values, total count and latest 20 records reload when SEM opens.
+- **Resend last record** (after stopping) tests deduplication; **Test incomplete message** tests rejection without changing saved data.
+- Conflicting values under the same record identity are rejected; originals are preserved.
+- The Galaxy M31 passed the original skeleton Start/Stop check. This update still needs installation on that phone when USB is detected again.
+- BLE transport, packet reassembly, real SD readback, latency measurement and missing-history recovery remain later stages.
 - The existing Flask website is a reference only; SEM will not wrap or depend on it.
 
 ## Planned data flow
@@ -50,6 +52,8 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) and [docs/DATA_PROTOCOL.md](doc
 Open this folder in Android Studio. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for build, emulator and phone instructions.
 
 The debug package is generated at `app/build/outputs/apk/debug/app-debug.apk` and is excluded from Git. No laptop server or internet connection is needed to run the installed demo.
+
+Try this version using [docs/RECEIVER_PRACTICE.md](docs/RECEIVER_PRACTICE.md). The saved phone timestamp is separate from the sensor measurement timestamp, which remains unknown for generated samples.
 
 ## Project rules
 

@@ -137,3 +137,41 @@ Next step:
 - Physical reinstall was not possible in this session because the previously connected Galaxy M31 was not visible to ADB. APK is ready at `app/build/outputs/apk/debug/app-debug.apk`.
 - Next: reconnect the phone and verify save/restore across app restart, then begin BLE protocol work.
 
+-------------------------------------------------------------------------------
+Date: 1 November 2026
+Time: 17:49–17:57 IST
+Version: 0.2.1 — simulated message receiver and history restoration
+
+User-confirmed result:
+- The original Galaxy M31 skeleton Start/Stop demo works.
+
+Work completed:
+- Added a common JSON decoder and simulated text-message source.
+- Added receiver validation, duplicate/conflict results and explicit storage failure handling.
+- Added database restoration of the most recently saved record and latest 20 records.
+- Kept phone save time separate from sensor measurement time; generated sensor time remains unknown.
+- Added time quality with a non-destructive schema upgrade from version 1 to 2.
+- Moved database opening/reading off the UI thread and made the ViewModel own the store.
+- Added duplicate/incomplete-message controls and kept all generated data visibly simulated.
+- Updated protocol, build instructions, current plan and beginner testing instructions.
+
+Code/file accounting and verification details:
+LOG_FILES/2026-11-01_1757_simulated_receiver.txt
+
+Verification:
+- Debug APK assembled, 4 unit tests passed, lint passed with no errors.
+- 6 real Android JSON/SQLite/UI tests passed on Android 17/API 37 emulator.
+- Separate process-restart check: 6 saved records restored with the same last record (#6),
+  temperature 25.6 C, humidity 56.0%, and original phone save time. Generation remained stopped.
+- Physical reinstall could not run: ADB listed only the emulator, not the Galaxy M31.
+
+Required final path remains:
+Sensor -> ESP32 -> SD save/flush -> read back saved record -> BLE -> Android store/display.
+The implemented simulator exercises only complete-message reception, validation and phone persistence.
+No real SD, BLE packet assembly, recovery request or latency verification is claimed.
+
+Next:
+- Install 0.2.1 on the Galaxy M31 when USB is detected.
+- Prepare and test BLE framing/reassembly, then connection/permission handling.
+-------------------------------------------------------------------------------
+

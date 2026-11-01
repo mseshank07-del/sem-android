@@ -1,6 +1,6 @@
 # SEM record and BLE protocol proposal
 
-Status: design proposal; not hardware-verified.
+Status: Version 1 complete-record decoder implemented in Android 0.2.1; BLE framing and hardware behaviour remain proposals awaiting verification.
 
 ## Why a protocol is needed
 
@@ -58,6 +58,24 @@ The first message types are planned as:
 - `ERROR`: explicit sensor, card or protocol failure.
 
 The exact byte representation and checksum will be finalised only after measuring the real ESP32 and Galaxy M31 BLE connection.
+
+## Current Android receiver contract
+
+The simulator encodes each sample into one complete JSON message, then calls the shared receiver. This is an in-app message simulation: no Bluetooth radio, real SD file, frame assembly, transfer ACK or replay-request mechanism is exercised yet.
+
+- Version must be integer `1`. Identity, boot ID, uptime, measurement time field, time quality, storage state and metrics are required.
+- Numeric strings and fractional/negative sequence or uptime values are rejected. Metric values must be finite numbers. IDs/keys/units are nonblank strings of at most 128 characters.
+- A message is limited to 16,384 UTF-8 bytes, with 1–32 metrics. Each `(sensorId, key)` occurs once.
+- Time quality is `unknown`, `phone-synchronised`, `trusted` or `estimated`. Non-unknown quality requires a nonnegative `measuredAtMs`; unknown simulation time is JSON `null`.
+- Only metrics labelled `quality: valid` enter the readings store in this increment. Other quality labels produce a rejection result; raw-payload diagnostic logging is a later feature.
+- Incoming hardware must report `storageStatus: sd-confirmed`. Firmware must set that only after append, chosen flush policy, and successful readback. The app can validate the claim, but cannot independently prove a physical SD write.
+- Simulation uses `storageStatus: simulated`. Origin is supplied by the trusted transport code, not by a JSON `origin` field. A simulated transport always produces `SIMULATION/SIMULATED`, even when its message claims SD confirmation.
+- Incomplete/malformed messages never reach storage. Repeated identical identities return `Duplicate`. The same identity with different content returns a conflict rejection and preserves the original.
+- Successful persistence returns `Saved`; a storage error returns `StorageFailed`. These results are intended for the future BLE ACK/retry logic, which is not implemented yet.
+- The database retains all records; the screen loads the latest 20 in phone insertion order. “Most recently saved” means receipt order, not necessarily the most recent sensor acquisition after future history recovery.
+- Schema version 2 adds time quality without deleting version 1 records. Phone save time is stored separately from sensor time.
+
+The 16 KB/32-metric limits are provisional application bounds, not BLE packet-size or throughput claims. The same field names can be used for SD JSON Lines; BLE must reassemble a complete bounded message before decoding it.
 
 ## Time handling
 

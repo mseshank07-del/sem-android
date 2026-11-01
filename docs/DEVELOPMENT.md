@@ -29,7 +29,9 @@ For screen tests, start an Android emulator, then run:
 - Press **Start demo** to generate a temperature and humidity sample every two seconds.
 - Press **Stop demo** to stop generation and leave the latest sample visible.
 - Simulation is labelled throughout; none of these records claim SD confirmation.
-- Demo data is held in memory and resets after the app process closes. Persistent storage is the next version.
+- Demo records pass through JSON decoding and validation before being saved to the phone database.
+- The saved count, most recently saved record and latest 20 records reload after the app process closes. Demo generation stays stopped on restart.
+- After stopping, **Resend last record** should increase only the session duplicate counter. **Test incomplete message** should increase only the rejected counter.
 
 ## Code map
 
@@ -38,8 +40,12 @@ For screen tests, start an Android emulator, then run:
 - `domain/model/SensorRecord.kt`: generic record identity, metrics and origin/storage status.
 - `domain/repository/ReadingSource.kt`: boundary shared by future BLE and current simulated sources.
 - `data/simulated/SimulatedReadingSource.kt`: deterministic generated samples.
+- `data/simulated/SimulatedMessageSource.kt`: converts generated samples into protocol messages.
+- `protocol/RecordMessageCodec.kt`: complete-message field validation and JSON encoding/decoding.
+- `domain/repository/RecordReceiver.kt`: validation -> save -> duplicate/conflict/error result.
+- `data/local/LocalReadingRepository.kt`: off-thread SQLite storage, schema upgrade and reload.
 - `src/test/`: record validation, extensibility and identity tests.
-- `src/androidTest/`: actual screen start/stop test.
+- `src/androidTest/`: real JSON/SQLite integration tests and screen controls.
 
 Comments explain significant decisions. Version history and `LOGBOOK.txt` document dated changes rather than adding repeated change-history comments throughout the source.
 
@@ -49,4 +55,6 @@ Connect the Galaxy M31 by USB, enable developer options and USB debugging, and a
 
 ## Next stage
 
-After reviewing this skeleton, add Room storage and repository tests. BLE and ESP32 microSD integration follow when hardware is available. The full protocol includes time quality and sensor quality; the initial in-memory model is intentionally smaller until protocol parsing is implemented.
+After the simulated receiver stage, implement BLE message framing and connection handling behind the receiver boundary. ESP32 microSD integration follows when hardware is available. Real latency and SD write/readback claims require hardware tests.
+
+SQLite work stays on the IO dispatcher, following [Android database guidance](https://developer.android.com/training/data-storage/sqlite). The existing SQLite choice is retained in this small increment; no new build dependency is added. AndroidViewModel owns the repository across Activity recreation and releases it when cleared; Compose no longer opens a separate database during recomposition.
