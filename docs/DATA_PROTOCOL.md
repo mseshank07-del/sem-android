@@ -1,83 +1,102 @@
-# SEM record and BLE protocol proposal
+# SEM version 1 wire contract
 
-Status: Version 1 complete-record decoder implemented in Android 0.2.1; BLE framing and hardware behaviour remain proposals awaiting verification.
+Implemented on the Android/simulator side in app 0.6.0. Matching firmware and physical SD/BLE acceptance remain pending.
 
-## Why a protocol is needed
+## BLE service
 
-The first prototype has temperature and humidity, but future versions may add voltage, current, pump state, soil moisture or other nodes. A versioned record avoids hard-coding the app for one sensor.
+Nordic UART UUID family, matching the earlier ESP32 service screenshots:
 
-## Record envelope
+| Role | UUID | Required properties |
+|---|---|---|
+| Service | `6e400001-b5a3-f393-e0a9-e50e24dcca9e` | Advertised in scan data |
+| ESP32 RX / phone writes | `6e400002-b5a3-f393-e0a9-e50e24dcca9e` | WRITE with response |
+| ESP32 TX / phone receives | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` | NOTIFY and CCC descriptor `0x2902` |
 
-The initial human-readable SD format will be one JSON object per line (JSON Lines). It is simple to inspect, recover and extend during the prototype stage.
+The old human-readable `Temperature: ...` firmware is not this protocol. Reusing UUIDs does not make that old text compatible; firmware must implement the contract below.
+
+## Frame
+
+Every command/record/summary uses:
+
+```text
+SEM1|<eight hexadecimal CRC32 digits>|<standard padded Base64 of UTF-8 JSON><LF>
+```
+
+CRC32 covers the decoded UTF-8 JSON bytes. Newline is one byte `0x0A`; no CR is emitted. Headers/encoding are ASCII. This permits arbitrary UTF-8 units/node names without splitting character decoding across notifications.
+
+Split the frame over notifications/writes according to the ATT payload. App writes use 20 bytes until MTU negotiation, then at most `min(MTU-3, 180)`. Multiple frames may arrive in one notification. Send one complete frame before another; never interleave frame bytes. GATT writes are queued and acknowledged individually by the Bluetooth stack.
+
+Bounds: JSON at most 16,384 bytes; encoded line at most 22,000 bytes. A partial frame expires after 5 seconds without bytes. Overlong lines are discarded up to LF. Invalid headers, Base64, checksums and UTF-8 produce a rejection; the next complete frame can recover. Disconnect/source change resets partial bytes. CRC is integrity checking, not authentication.
+
+## Record JSON
 
 ```json
 {
   "protocolVersion": 1,
+  "type": "LIVE_RECORD",
   "nodeId": "pump-node-01",
-  "logId": "sdlog-2026-001",
-  "bootId": "a1b2c3d4",
+  "logId": "sd-log-001",
+  "bootId": "boot-001",
   "sequence": 42,
-  "measuredAtMs": 1793370000000,
-  "uptimeMs": 127500,
-  "timeQuality": "phone-synchronised",
+  "measuredAtMs": null,
+  "uptimeMs": 82000,
+  "timeQuality": "unknown",
   "storageStatus": "sd-confirmed",
   "metrics": [
     {"sensorId": "environment-01", "key": "temperature", "value": 25.4, "unit": "C", "quality": "valid"},
-    {"sensorId": "environment-01", "key": "humidity", "value": 61.2, "unit": "percent", "quality": "valid"}
+    {"sensorId": "environment-01", "key": "humidity", "value": 61.2, "unit": "%", "quality": "valid"}
   ]
 }
 ```
 
-## Required identity
+`HISTORY_RECORD` uses the same fields. An omitted type is treated as `LIVE_RECORD` for complete-record compatibility. The acquisition record stored on SD can omit delivery type; firmware adds LIVE/HISTORY as the delivery envelope without changing sensor values or identity.
 
-The combination `(nodeId, logId, sequence)` identifies one SD record. The Android database uses it as a uniqueness rule so replayed history does not create duplicates. `bootId` separately shows which ESP32 startup produced the measurement.
+- `(nodeId, logId, sequence)` is unique and immutable. Sequence/uptime/time fields are nonnegative integers, not numeric strings or fractions. Start a new log ID when sequence would reset; boot ID alone does not change uniqueness.
+- Text fields must be nonblank and at most 128 characters. There must be 1–32 metrics, each with a unique `(sensorId, key)`, finite numeric value and `quality: valid`.
+- Other metric quality labels are rejected with a diagnostic in this increment; send sensor failure through SUMMARY. Values are never silently calibrated or clamped.
+- Measurement time field is required, with JSON null for unknown. Time quality is `unknown`, `phone-synchronised`, `trusted`, or `estimated`; non-unknown quality requires a measurement timestamp.
+- A hardware record must report `sd-confirmed` only after SD append, tested flush policy and successful readback. Android validates the device report; it cannot independently prove a physical write.
+- Virtual records use `simulated`. Transport code sets origin; a simulated source never gains hardware confirmation by changing JSON.
+- The phone separately stores its save timestamp. Replays preserve the original stored values/time. Equal repeats return Duplicate; different content under the same identity is rejected, without overwriting the original.
 
-## Firmware order of operations
+## Commands, summaries and recovery
 
-1. Read the sensor.
-2. Validate the reading and create the record.
-3. Append the complete record to the SD log.
-4. Apply the chosen flush policy.
-5. Read the exact successfully saved record back from the SD log, as required for this project.
-6. Send it through BLE with an SD-confirmed status.
-7. Keep it available for later history recovery until the phone acknowledges it.
+All objects below are framed as above.
 
-If step 3 or 4 fails, the record must not be labelled SD-confirmed.
+```json
+{"protocolVersion":1,"type":"HELLO"}
+```
 
-## BLE framing
+After HELLO, send one SUMMARY for every available SD log, including old logs needed for recovery. Prefer oldest logs first. Send updated summaries after SD/sensor status changes. The app also advances a known log's latest sequence when live records arrive, detecting gaps during reception.
 
-A JSON line may be larger than one BLE notification. The final protocol will therefore use a small frame header containing protocol version, message type, record identity, part number and total parts. The phone reassembles and validates all parts before storing the record.
+```json
+{"protocolVersion":1,"type":"SUMMARY","nodeId":"pump-node-01","logId":"sd-log-001","firstSequence":1,"lastSequence":42,"sdStatus":"ready","sensorStatus":"ok"}
+```
 
-The first message types are planned as:
+`firstSequence` is the earliest still available on SD. `lastSequence: null` means an empty log. Otherwise last must be at least first. SD status is `ready`, `missing` or `error`; sensor status is `ok`, `error` or `unknown`. Recovery of a non-ready SD log pauses. Multiple logs for the same node remain separate.
 
-- `LIVE_RECORD`: newly saved SD record.
-- `HISTORY_REQUEST`: phone asks for a missing range.
-- `HISTORY_RECORD`: record returned from SD history.
-- `ACK`: phone confirms a complete record.
-- `STATUS`: sensor, SD-card and storage status.
-- `ERROR`: explicit sensor, card or protocol failure.
+The phone computes missing ranges from persisted records, filtering by source, node and log. It requests one inclusive range at a time, with at most 50 missing records per planning pass:
 
-The exact byte representation and checksum will be finalised only after measuring the real ESP32 and Galaxy M31 BLE connection.
+```json
+{"protocolVersion":1,"type":"HISTORY_REQUEST","nodeId":"pump-node-01","logId":"sd-log-001","fromSequence":20,"toSequence":30}
+```
 
-## Current Android receiver contract
+Reply with each available HISTORY_RECORD in that range, then:
 
-The simulator encodes each sample into one complete JSON message, then calls the shared receiver. This is an in-app message simulation: no Bluetooth radio, real SD file, frame assembly, transfer ACK or replay-request mechanism is exercised yet.
+```json
+{"protocolVersion":1,"type":"HISTORY_END","nodeId":"pump-node-01","logId":"sd-log-001","fromSequence":20,"toSequence":30}
+```
 
-- Version must be integer `1`. Identity, boot ID, uptime, measurement time field, time quality, storage state and metrics are required.
-- Numeric strings and fractional/negative sequence or uptime values are rejected. Metric values must be finite numbers. IDs/keys/units are nonblank strings of at most 128 characters.
-- A message is limited to 16,384 UTF-8 bytes, with 1–32 metrics. Each `(sensorId, key)` occurs once.
-- Time quality is `unknown`, `phone-synchronised`, `trusted` or `estimated`. Non-unknown quality requires a nonnegative `measuredAtMs`; unknown simulation time is JSON `null`.
-- Only metrics labelled `quality: valid` enter the readings store in this increment. Other quality labels produce a rejection result; raw-payload diagnostic logging is a later feature.
-- Incoming hardware must report `storageStatus: sd-confirmed`. Firmware must set that only after append, chosen flush policy, and successful readback. The app can validate the claim, but cannot independently prove a physical SD write.
-- Simulation uses `storageStatus: simulated`. Origin is supplied by the trusted transport code, not by a JSON `origin` field. A simulated transport always produces `SIMULATION/SIMULATED`, even when its message claims SD confirmation.
-- Incomplete/malformed messages never reach storage. Repeated identical identities return `Duplicate`. The same identity with different content returns a conflict rejection and preserves the original.
-- Successful persistence returns `Saved`; a storage error returns `StorageFailed`. These results are intended for the future BLE ACK/retry logic, which is not implemented yet.
-- The database retains all records; the screen loads the latest 20 in phone insertion order. “Most recently saved” means receipt order, not necessarily the most recent sensor acquisition after future history recovery.
-- Schema version 2 adds time quality without deleting version 1 records. Phone save time is stored separately from sensor time.
+End identifiers and range must match the request, avoiding a late response completing another range. Phone recovery recomputes holes after END and retries at most three times for the same missing range. There is a 12-second inactivity timeout, refreshed by saved/duplicate history progress. An exhausted log remains marked incomplete until an explicit Request recovery or reconnection. Do not let replay starve live records; alternate complete frames as needed.
 
-The 16 KB/32-metric limits are provisional application bounds, not BLE packet-size or throughput claims. The same field names can be used for SD JSON Lines; BLE must reassemble a complete bounded message before decoding it.
+After a complete record is durably accepted or confirmed as an existing identical record, the phone sends:
 
-## Time handling
+```json
+{"protocolVersion":1,"type":"ACK","nodeId":"pump-node-01","logId":"sd-log-001","sequence":42}
+```
 
-`measuredAtMs` is the acquisition time, not the phone receipt time. `timeQuality` states whether that time is trusted, phone-synchronised, estimated or unknown. Until a reliable ESP32 clock source is selected, `uptimeMs` and `bootId` preserve ordering without inventing a wall-clock timestamp. The phone separately stores `receivedAtMs`.
+No ACK is sent for malformed/corrupt/conflicting data or a failed save. Missing ACKs must leave the SD record available for retry. ACK does not instruct SD deletion. SD retention/deletion policy remains a firmware/hardware decision.
 
+## Foreground and hardware acceptance
+
+Leaving the app releases the connection. The ESP32 keeps logging to SD while the phone is absent. Reconnect -> HELLO -> summaries -> persisted-gap recovery. There is no zero-latency or continuous-background claim. Tune timing/batch limits only after testing real SD readback, MTU, throughput and Android 12 behaviour on the Galaxy M31.

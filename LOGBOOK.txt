@@ -175,3 +175,52 @@ Next:
 - Prepare and test BLE framing/reassembly, then connection/permission handling.
 -------------------------------------------------------------------------------
 
+-------------------------------------------------------------------------------
+Date: 1 November 2026
+Time: 18:43–19:08 IST (first recorded planning checkpoint to final verification)
+Version: 0.6.0 — app-side implementation prepared for hardware integration
+
+Owner's direction:
+- Continue independently through the remaining app stages, debug as needed and
+  maintain all plans/changes/evidence in dated logs and GitHub.
+- Finish development before installing this version on the physical phone.
+
+Completed phone-side work:
+- SEM1 CRC32/Base64 framing; bounded fragmented-notification reassembly, timeout
+  rejection and clean reset on connection/source changes.
+- Native BLE service-filtered scan, runtime permission checks, GATT subscription,
+  sequential writes, operation timeouts and bounded reconnect.
+- SD-log summaries, persisted missing-range queries, ACK after save/duplicate,
+  matched history completion, progress-based timeout and bounded recovery retry.
+- Two-node virtual peripheral with fragmented frames, corruption, duplicates,
+  missed records and recovery through the shared decoder/store path.
+- Dashboard, sensor trends, source/node filters, paginated history, CSV export,
+  Status/diagnostics, light/dark theme and launcher icon.
+- Foreground lifecycle policy, cancellation/connection-generation guards and
+  separate latest-live state so replay cannot regress current values.
+- Current protocol, beginner guide, developer guide, firmware handoff, testing
+  matrix and completion/architecture decisions documented.
+
+Verification:
+- Final testDebugUnitTest, lintDebug, assembleDebug and connectedDebugAndroidTest
+  passed. 8 JVM + 9 Android emulator tests; 0 failed/skipped. Lint: 0 errors,
+  13 non-blocking warnings (pinned dependency/target updates, permission attribute
+  on old Android, backup rules, icon refinements and a KTX style suggestion).
+- Separate restart check on the integrated build: 30 records restored, latest
+  demo-node-02 #15, temperature 25.5 C, humidity 55.0%, saved at 19:06:14 IST.
+  Demo remained stopped and original phone save timestamp was unchanged.
+- Final UI polish shortened a clipped tab label to Status and removed repeated
+  'unknown' time text; the final emulator navigation/recovery test passed afterwards.
+- Debug APK signature verified; SHA-256:
+  51401e08e515ae2215c63a2ff4ea1799ef605f0323b348998a9de9b0274a91c4
+- No installation or test on the owner's Galaxy M31 was performed in this session.
+
+Full file/function accounting, constraints and next acceptance checks:
+LOG_FILES/2026-11-01_1908_app_completion.txt
+
+Boundary:
+The app-side implementation is available. Real GATT/radio behaviour, Android 12
+phone acceptance, ESP32 SD write/readback, sensor accuracy and timing/throughput
+remain hardware acceptance work. Play Store signing/publication is separate.
+-------------------------------------------------------------------------------
+

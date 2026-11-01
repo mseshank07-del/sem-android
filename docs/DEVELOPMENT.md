@@ -1,60 +1,61 @@
-# Working on SEM
+# Working on SEM 0.6.0
 
-## Open the project
+## Build and tests
 
-In Android Studio choose **Open**, then select this repository's `SEM-Android` folder. Allow Gradle sync to finish. The project uses Android Studio's bundled Java runtime and a Gradle wrapper, so no system Java installation needs to be changed.
-
-The initial app supports Android 8.0 (API 26) and above. This includes the Galaxy M31's Android 12. Minimum Android version and the version used to compile are separate settings: compiling with SDK 36 does not require Android 16 on the phone.
-
-## Build and check
-
-From the repository folder on this Mac:
+Open the repository in Android Studio. Java runtime on this Mac:
 
 ```sh
 export JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
-
-For screen tests, start an Android emulator, then run:
+Start an emulator, select only that emulator for instrumentation, then run:
 
 ```sh
-./gradlew :app:connectedDebugAndroidTest
+export ANDROID_SERIAL=emulator-5554
+./gradlew connectedDebugAndroidTest
 ```
 
-## Skeleton behaviour
-
-- On first launch, the app says no hardware is connected.
-- Press **Start demo** to generate a temperature and humidity sample every two seconds.
-- Press **Stop demo** to stop generation and leave the latest sample visible.
-- Simulation is labelled throughout; none of these records claim SD confirmation.
-- Demo records pass through JSON decoding and validation before being saved to the phone database.
-- The saved count, most recently saved record and latest 20 records reload after the app process closes. Demo generation stays stopped on restart.
-- After stopping, **Resend last record** should increase only the session duplicate counter. **Test incomplete message** should increase only the rejected counter.
+The automated Android test suite installs and removes test packages; use an emulator with test data. Physical-phone installation is deferred by the owner's current plan. When ready, install the debug APK over the old app without clearing data.
 
 ## Code map
 
-- `MainActivity.kt`: minimal Compose screen.
-- `ui/SemViewModel.kt`: demo state and start/stop lifecycle.
-- `domain/model/SensorRecord.kt`: generic record identity, metrics and origin/storage status.
-- `domain/repository/ReadingSource.kt`: boundary shared by future BLE and current simulated sources.
-- `data/simulated/SimulatedReadingSource.kt`: deterministic generated samples.
-- `data/simulated/SimulatedMessageSource.kt`: converts generated samples into protocol messages.
-- `protocol/RecordMessageCodec.kt`: complete-message field validation and JSON encoding/decoding.
-- `domain/repository/RecordReceiver.kt`: validation -> save -> duplicate/conflict/error result.
-- `data/local/LocalReadingRepository.kt`: off-thread SQLite storage, schema upgrade and reload.
-- `src/test/`: record validation, extensibility and identity tests.
-- `src/androidTest/`: real JSON/SQLite integration tests and screen controls.
+| Path | Responsibility |
+|---|---|
+| MainActivity.kt | Lifecycle, theme system bars, ViewModel ownership |
+| ui/SemScreen.kt | Dashboard, devices, history, diagnostics, document/permission launchers |
+| ui/SemViewModel.kt | Receive queue, state, generation guards, ACK/recovery scheduling, lifecycle |
+| data/ble/BleTransport.kt | Service-filtered native BLE scan/GATT, writes, timeouts/reconnect |
+| data/simulated/SimulatedPeripheral.kt | Virtual logs, fragmented notifications and recovery responses |
+| data/simulated/SimulatedReadingSource.kt | Deterministic generated sample values |
+| data/local/LocalReadingRepository.kt | SQLite, migration, filtering, gaps, streaming export |
+| domain/model/SensorRecord.kt | Generic identity, metrics, provenance and time quality |
+| domain/repository/RecordReceiver.kt | Validate/store result; never ACK an invalid/unsaved record |
+| protocol/RecordMessageCodec.kt | Versioned record JSON fields |
+| protocol/WireFrame.kt | CRC/Base64 framing and bounded byte-stream reassembly |
+| protocol/RecoveryProtocol.kt | Summary/commands and bounded missing-range calculation |
+| src/test | Model, framing and range-planner tests |
+| src/androidTest | Real Android JSON/SQLite/permission boundary and screen/simulator tests |
 
-Comments explain significant decisions. Version history and `LOGBOOK.txt` document dated changes rather than adding repeated change-history comments throughout the source.
+The old direct in-memory ReadingSource and complete-message wrapper were removed when the fragmented peripheral simulator replaced them. Git preserves those stages.
 
-## Physical phone testing
+## Design details
 
-Connect the Galaxy M31 by USB, enable developer options and USB debugging, and approve the computer on the phone. Select that phone in Android Studio and press Run. Device-specific prompts require the phone owner to respond directly.
+Native GATT callbacks and transport state run on the main handler; persistence/export run on IO. The complete-message channel is bounded at 128 messages. If overwhelmed, the app reports it and leaves the dropped record unacknowledged for recovery.
 
-## Next stage
+Source/disconnect generations prevent a completed asynchronous save from being acknowledged on a different connection. Schema version 2 preserves version 1 records and adds time quality. No destructive migration is used.
 
-After the simulated receiver stage, implement BLE message framing and connection handling behind the receiver boundary. ESP32 microSD integration follows when hardware is available. Real latency and SD write/readback claims require hardware tests.
+History loads 50 records per page. The dashboard's last live sample is retained separately so SD replay cannot replace it with an older historical value. After process restart it labels the stored fallback explicitly. Charts use up to 20 samples from the same node/log/sensor/unit, ordered by record sequence.
 
-SQLite work stays on the IO dispatcher, following [Android database guidance](https://developer.android.com/training/data-storage/sqlite). The existing SQLite choice is retained in this small increment; no new build dependency is added. AndroidViewModel owns the repository across Activity recreation and releases it when cleared; Compose no longer opens a separate database during recomposition.
+Bluetooth is foreground-only. Leaving the app stops simulator/radio/timer work; rotation retains the ViewModel. Recovery resumes after the owner reconnects. There is no foreground service in this version.
+
+## Sources consulted
+
+- [Android SQLite threading](https://developer.android.com/training/data-storage/sqlite)
+- [ViewModel ownership](https://developer.android.com/topic/libraries/architecture/viewmodel/viewmodel-factories)
+- [BLE permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
+- [Bounded scans](https://developer.android.com/develop/connectivity/bluetooth/ble/find-ble-devices)
+- [GATT lifecycle](https://developer.android.com/develop/connectivity/bluetooth/ble/connect-gatt-server)
+- [BluetoothGatt methods and API levels](https://developer.android.com/reference/android/bluetooth/BluetoothGatt)
+
+Add code comments where a decision is subtle. Keep chronological changes in the logbook rather than repeating dated histories inside every source file.

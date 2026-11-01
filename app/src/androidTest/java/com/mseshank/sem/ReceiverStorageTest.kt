@@ -21,6 +21,42 @@ class ReceiverStorageTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun record() = SimulatedReadingSource().sample(1, "test-session")
 
+    @Test fun recoveryFindsPersistedHolesAndFilteredCsvEscapesText() = runBlocking {
+        val name = "export-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                store.save(record())
+                store.save(record().copy(id = record().id.copy(sequence = 3)))
+                store.save(record().copy(id = record().id.copy(nodeId = "other"),
+                    metrics = listOf(Metric("=formula", "humidity", 55.5, "%"))))
+                val summary = com.mseshank.sem.protocol.LogSummary("demo-node-01", "test-session", 1, 5, "ready", "ok")
+                assertEquals(listOf(com.mseshank.sem.protocol.SequenceRange(2, 2), com.mseshank.sem.protocol.SequenceRange(4, 5)), store.missing(summary, RecordOrigin.SIMULATION))
+                assertEquals(1, store.snapshot("other", RecordOrigin.SIMULATION).count)
+                val output = java.io.ByteArrayOutputStream()
+                store.exportCsv(output, "other", RecordOrigin.SIMULATION)
+                val csv = output.toString("UTF-8")
+                assertTrue(csv.contains("\"other\""))
+                assertTrue(csv.contains("\"'=formula\""))
+                assertFalse(csv.contains("demo-node-01"))
+                assertEquals(2, csv.lines().filter { it.isNotBlank() }.size)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun storageFailureIsNeverAcknowledgedAsSavedOrDuplicate() = runBlocking {
+        val name = "failure-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                store.snapshot()
+                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    db.execSQL("CREATE TRIGGER fail_insert BEFORE INSERT ON sensor_records BEGIN SELECT RAISE(ABORT, 'test disk failure'); END")
+                }
+                assertEquals(ReceiveResult.StorageFailed, RecordReceiver(store).receive(RecordMessageCodec.encode(record()), RecordOrigin.SIMULATION))
+                assertEquals(0, store.snapshot().count)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun recordsSurviveReopeningAndDuplicateOrConflictingDataNeverOverwrite() = runBlocking {
         val name = "receiver-${UUID.randomUUID()}.db"
         try {

@@ -11,6 +11,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
+import com.mseshank.sem.protocol.LogSummary
+import com.mseshank.sem.protocol.MissingRanges
+import com.mseshank.sem.protocol.SequenceRange
 
 data class SavedReading(val record: SensorRecord, val savedAtMs: Long)
 data class ReadingSnapshot(val count: Int, val recent: List<SavedReading>)
@@ -41,16 +44,72 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
         }
     }
 
-    suspend fun snapshot(): ReadingSnapshot = withContext(Dispatchers.IO) {
+    suspend fun snapshot(nodeId: String? = null, origin: RecordOrigin? = null, limit: Int = 20, offset: Int = 0): ReadingSnapshot = withContext(Dispatchers.IO) {
+        require(limit in 1..200 && offset >= 0)
         val db = helper.readableDatabase
-        val count = db.rawQuery("SELECT COUNT(*) FROM sensor_records", null).use { it.moveToFirst(); it.getInt(0) }
-        val recent = db.rawQuery("SELECT * FROM sensor_records ORDER BY rowid DESC LIMIT 20", null).use { cursor ->
+        val (where, args) = selection(nodeId, origin)
+        val count = db.rawQuery("SELECT COUNT(*) FROM sensor_records$where", args).use { it.moveToFirst(); it.getInt(0) }
+        val recent = db.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid DESC LIMIT ? OFFSET ?", args + arrayOf(limit.toString(), offset.toString())).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.savedReading()) }
         }
         ReadingSnapshot(count, recent)
     }
 
+    suspend fun nodes(origin: RecordOrigin): List<String> = withContext(Dispatchers.IO) {
+        helper.readableDatabase.rawQuery("SELECT DISTINCT node_id FROM sensor_records WHERE origin = ? ORDER BY node_id", arrayOf(origin.name)).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+    }
+
+    suspend fun missing(summary: LogSummary, origin: RecordOrigin): List<SequenceRange> = withContext(Dispatchers.IO) {
+        if (summary.lastSequence == null || summary.sdStatus != "ready") return@withContext emptyList()
+        helper.readableDatabase.rawQuery(
+            "SELECT sequence FROM sensor_records WHERE node_id = ? AND log_id = ? AND origin = ? AND sequence BETWEEN ? AND ? ORDER BY sequence",
+            arrayOf(summary.nodeId, summary.logId, origin.name, summary.firstSequence.toString(), summary.lastSequence.toString()),
+        ).use { cursor ->
+            MissingRanges.find(sequence { while (cursor.moveToNext()) yield(cursor.getLong(0)) }, summary.firstSequence, summary.lastSequence)
+        }
+    }
+
+    /** Streaming export avoids loading a long-running logger's whole history into memory. */
+    suspend fun exportCsv(output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin) = withContext(Dispatchers.IO) {
+        output.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.appendLine("node_id,log_id,sequence,boot_id,uptime_ms,origin,sd_status,sensor_time_ms,time_quality,phone_saved_ms,sensor_id,quantity,value,unit")
+            val (where, args) = selection(nodeId, origin)
+            helper.readableDatabase.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid", args).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val saved = cursor.savedReading()
+                    val r = saved.record
+                    r.metrics.forEach { metric ->
+                        val fields = listOf(r.id.nodeId, r.id.logId, r.id.sequence, r.bootId, r.uptimeMs, r.origin, r.storageStatus,
+                            r.measuredAtMs ?: "", r.timeQuality, saved.savedAtMs, metric.sensorId, metric.quantity, metric.value, metric.unit)
+                        // Quote every field and neutralise spreadsheet formula prefixes in textual values.
+                        writer.appendLine(fields.joinToString(",") { field ->
+                            val text = field.toString().let { if (field is String && it.trimStart().firstOrNull() in listOf('=', '+', '-', '@')) "'$it" else it }
+                            "\"${text.replace("\"", "\"\"")}\""
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    private fun selection(nodeId: String?, origin: RecordOrigin?): Pair<String, Array<String>> {
+        val conditions = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (nodeId != null) { conditions += "node_id = ?"; args += nodeId }
+        if (origin != null) { conditions += "origin = ?"; args += origin.name }
+        return (if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")) to args.toTypedArray()
+    }
+
     override fun close() = helper.close()
+
+    suspend fun find(id: RecordId): SavedReading? = withContext(Dispatchers.IO) {
+        helper.readableDatabase.query("sensor_records", null, "node_id = ? AND log_id = ? AND sequence = ?",
+            arrayOf(id.nodeId, id.logId, id.sequence.toString()), null, null, null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.savedReading() else null
+        }
+    }
 
     private fun SensorRecord.values() = ContentValues().apply {
         put("node_id", id.nodeId); put("log_id", id.logId); put("sequence", id.sequence)

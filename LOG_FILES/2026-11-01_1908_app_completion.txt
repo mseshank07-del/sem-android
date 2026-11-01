@@ -1,0 +1,119 @@
+SEM DEVELOPMENT SESSION
+Date: 1 November 2026
+Time zone: India Standard Time
+Recorded work interval: 18:43–19:08
+Version: 0.6.0 (versionCode 3)
+
+Authorisation and plan:
+- Owner authorised autonomous stage-by-stage app implementation, debugging and
+  GitHub/logbook updates; physical phone installation deferred until development.
+- Plan recorded before implementation in docs/APP_COMPLETION_PLAN.md.
+- System-design workflow used to keep source, transport, persistence and recovery
+  boundaries consistent. Chosen live policy: foreground reception plus SD recovery
+  after reconnect, with one active BLE peripheral and multiple stored node/log IDs.
+
+Recorded checkpoints (IST):
+- 18:43: completion plan/research and existing-code inspection.
+- 18:52: first integrated emulator checks passed.
+- 18:55: reviewed permissions, reconnect and recovery; added source-generation guards.
+- 19:04: full tests/signature checks; separate emulator restart exercise began.
+- 19:06: 30 generated records compared before/after process restart.
+- 19:07–19:08: final UI label correction, full test/build pass and final signature/hash.
+
+Files/functions added or changed:
+1. protocol/WireFrame.kt
+   - WireFrame encode/decode: SEM1 header, CRC32, Base64/UTF-8, payload bounds.
+   - FrameAssembler feed/expire/reset: arbitrary split/coalesced notifications,
+     overflow discard, invalid frames, inactivity timeout, connection reset.
+2. protocol/RecoveryProtocol.kt
+   - LogSummary, SequenceRange, MissingRanges.find and HELLO/ACK/HISTORY commands.
+   - Missing holes are found from stored sequences; requests have bounded budgets.
+3. data/ble/BleTransport.kt
+   - Permission/radio/legacy-location guards and 10-second UUID-filtered scan.
+   - GATT connect/MTU/discovery/CCC subscription, old/new Android callbacks and writes.
+   - Serialized write queue, setup/write timeouts, three reconnect attempts with
+     backoff, stale callback guards, disconnect/background/close cleanup.
+4. data/simulated/SimulatedPeripheral.kt
+   - Two virtual node logs, fragmented frames, command/ACK processing, summaries,
+     history requests/end markers, duplicate/corrupt/incomplete/gap exercises.
+   - Virtual logs are memory only and never claim physical SD proof.
+5. data/simulated/SimulatedReadingSource.kt
+   - Retained deterministic sample creation; removed obsolete in-memory stream.
+6. data/local/LocalReadingRepository.kt
+   - Filtered/paginated snapshots, node discovery, ID lookup, actual gap query and
+     streamed/escaped CSV export. Existing schema v2 and old-data migration retained.
+7. ui/SemViewModel.kt
+   - Bounded complete-message channel; shared receiver; connection-generation guards.
+   - Source/node/page state, ACK only after save/duplicate, per-log recovery and
+     progress timeout. History completion must match node, log and requested range.
+   - Live values kept separately from replay; summaries advance on live records so
+     later samples can reveal a dropped record. SD failure pauses affected log recovery.
+   - Foreground timer/radio cleanup and explicit coroutine cancellation on clear.
+8. ui/SemScreen.kt
+   - Dashboard, Devices, History and Status tabs; generic metrics, node menu, up to
+     four sensor trends, timestamps, paging, document export and Android permission UI.
+   - Source provenance, SD/sensor state and session events remain visible.
+9. MainActivity.kt
+   - ViewModel ownership, foreground lifecycle and system-bar contrast handling.
+10. AndroidManifest.xml / drawable icon / adaptive icon / colors
+    - BLE permissions/features, icon and minimum-API handling; no internet permission.
+11. app/build.gradle.kts
+    - Version 0.6.0/code 3; retained the working pinned build/dependency versions.
+12. Tests
+    - WireRecoveryTest: framing boundaries, UTF-8, corruption, overflow, expiry/reset,
+      coalesced frames, missing holes/budgets and Long.MAX_VALUE.
+    - ReceiverStorageTest: added persisted gaps/filter/export and injected SQLite
+      failure coverage to existing JSON, identity, restore and migration tests.
+    - BlePermissionTest: denied access stops before any radio operation.
+    - SkeletonScreenTest: all screens/source selection, simulator invalid/duplicate/
+      corrupted input, three-record recovery, live value retained during replay.
+13. Documentation
+    - README.md, docs/APP_GUIDE.md, DEVELOPMENT.md, DATA_PROTOCOL.md,
+      FIRMWARE_HANDOFF.md, TESTING.md, APP_COMPLETION_PLAN.md, PROJECT_PLAN.md,
+      RECEIVER_PRACTICE.md and LOGBOOK.txt updated/added.
+
+Superseded code removed:
+- SimulatedMessageSource.kt and ReadingSource.kt: the framed peripheral simulator
+  and actual BLE transport now feed the same receiver. Old versions remain in Git.
+
+Debug/review fixes:
+- Guarded legacy LocationManager calls for API 26/27.
+- Prevented stale save completions from ACKing on a new source/connection.
+- Preserved each node/log summary separately during recovery.
+- Matched HISTORY_END range and extended history timeout when progress arrives.
+- Preserved current live sample during history replay and paused SD-error logs.
+- Replaced a clipped navigation label with Status; removed duplicate 'unknown' text.
+- Stopped the frame timer/radio on background and cleaned unused legacy adapters.
+
+Final automated checks:
+JAVA_HOME = Android Studio bundled runtime
+./gradlew testDebugUnitTest lintDebug assembleDebug connectedDebugAndroidTest
+ANDROID_SERIAL selected only emulator-5554.
+Result: success, 8 JVM tests + 9 Android/API 37 emulator tests, zero failures/skips.
+Lint: zero errors, 13 non-blocking recommendations. No mass dependency/SDK upgrade
+was mixed into this behaviour implementation. Release preparation can revisit them.
+
+Additional runtime evidence:
+- Emulator APK launched; dashboard inspected, system-bar contrast checked.
+- 30 demo records (two nodes) generated. After force-stop/relaunch: same count,
+  latest node demo-node-02, sequence 15, temperature 25.5 C, humidity 55.0%, phone
+  save time Nov 1, 2026 19:06:14 IST; generation remained stopped.
+- Final UI-navigation test passed after the last label-only polish.
+- APK signature verified by Android apksigner.
+
+APK:
+app/build/outputs/apk/debug/app-debug.apk (~9.9 MB; excluded from source Git)
+SHA-256: 51401e08e515ae2215c63a2ff4ea1799ef605f0323b348998a9de9b0274a91c4
+Generated test reports/screenshots: app/build/reports/ (excluded from Git).
+
+Publication:
+All project source, tests, plans, guides and logs are committed/pushed to the existing
+private sem-android repository. Build outputs, signing keys, credentials and SDK paths
+remain ignored as required by the repository rules. No phone installation this session.
+
+Pending hardware acceptance, not represented as verified:
+- Galaxy M31 Android 12 run/permissions and physical BLE callbacks/reliability.
+- Exact ESP32/sensor/SD module, sensor calibration, SD write/flush/readback proof.
+- Matching firmware contract, data recovery while absent, throughput and measured latency.
+- Continuous background monitoring would need a separate foreground-service phase.
+- Release signing/Play Store distribution is separate from this debug app build.

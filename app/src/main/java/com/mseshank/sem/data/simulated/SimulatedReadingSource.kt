@@ -1,23 +1,9 @@
 package com.mseshank.sem.data.simulated
 
 import com.mseshank.sem.domain.model.*
-import com.mseshank.sem.domain.repository.ReadingSource
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flow
-import java.util.UUID
 
 /** Deterministic demonstration data, explicitly separate from hardware and SD confirmation. */
-class SimulatedReadingSource : ReadingSource {
-    override fun readings() = flow {
-        val session = UUID.randomUUID().toString()
-        var sequence = 0L
-        while (true) {
-            sequence++
-            emit(sample(sequence, session))
-            delay(2_000)
-        }
-    }
-
+class SimulatedReadingSource {
     internal fun sample(sequence: Long, session: String) = SensorRecord(
         id = RecordId("demo-node-01", session, sequence),
         bootId = session,

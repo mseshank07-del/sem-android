@@ -2,7 +2,7 @@
 
 Prepared: 30 October 2026 (IST)
 
-Current checkpoint (1 November 2026): Version 0.2.1 complete-message simulation implemented. Local persistence, restoration, deduplication, conflicts, field validation and existing-database upgrade have passed emulator checks. Original skeleton Start/Stop passed the user's Galaxy M31 test; this update awaits that phone becoming visible to ADB. Next: BLE framing and receiver transport preparation. Hardware SD readback and radio/latency verification remain pending.
+Current checkpoint (1 November 2026): Version 0.6.0 phone-side implementation includes framing, native BLE client, persisted-gap recovery, two-node simulation, dashboard/trends/history/filters, diagnostics and CSV export. The app completion plan and current protocol supersede the initial proposals below where noted. Phone installation is deferred by the owner until development is reviewed. Hardware SD readback, radio/throughput and latency verification remain pending.
 
 ## Goal
 
@@ -108,9 +108,9 @@ Research will be performed only when the result changes an engineering decision:
 
 1. Before BLE implementation: official Android permission and connection guidance for the chosen SDK versions.
 2. Local storage: Android SQLite threading and migration guidance checked; retain the existing small SQLite store for this increment.
-3. Before ESP32 work: exact board pinout, SD module voltage/interface and Espressif SD reliability guidance.
+3. Before ESP32 work (pending hardware): exact board pinout, SD module voltage/interface and Espressif SD reliability guidance.
 4. Before protocol finalisation: measured BLE MTU/throughput and failure recovery on the real Galaxy M31.
-5. Before background monitoring: Android background-execution and foreground-service requirements.
+5. Current app uses foreground reception and SD recovery on reconnect. Continuous background monitoring would require a separate foreground-service decision and tests.
 6. Before Play Store distribution: signing, privacy and current target-SDK requirements.
 
 ML is intentionally excluded from these versions. Recording, storage, transfer and display do not require ML.

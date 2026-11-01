@@ -1,5 +1,7 @@
 # SEM 0.2.1 receiver practice
 
+Historical checkpoint: retained for the earlier stage. For the current 0.6.0 screens and framing/recovery behaviour, use APP_GUIDE.md and DATA_PROTOCOL.md.
+
 This stage prepares the phone side while ESP32/microSD hardware is unavailable.
 
 Required final path:
