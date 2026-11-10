@@ -1,0 +1,16 @@
+Date: 2026-11-10
+
+Changed the native Android Compose UI in app/src/main/java/com/mseshank/sem/ui/SemScreen.kt.
+
+Changes:
+- Applied a calm light utility palette matching the web dashboard.
+- Added SEM product subtitle and compact version/source badge.
+- Set consistent rounded shapes for cards, controls, and surfaces.
+- Improved typography hierarchy for titles, headings, and technical status text.
+- Preserved Dashboard, Devices, History, Status navigation and receiver behavior.
+
+Verification:
+- ./gradlew --offline testDebugUnitTest assembleDebug passed.
+- Installed the rebuilt debug APK on Samsung Galaxy M31 without clearing data.
+- Existing eight saved simulation readings remained available.
+- Captured and inspected the running dashboard screenshot.

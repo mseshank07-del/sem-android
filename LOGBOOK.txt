@@ -244,3 +244,10 @@ remain hardware acceptance work. Play Store signing/publication is separate.
   restored eight saved simulation readings after the update.
 - Details: LOG_FILES/2026-11-10_1950_tab_performance.txt.
 
+10 November 2026 — Android dashboard visual refinement
+- Updated the native Compose app to match the web dashboard's utility-operations design.
+- Added a light utility color system, consistent rounded surfaces, clearer typography,
+  and a compact app/source badge.
+- Rebuilt, installed, and visually checked the debug APK on the Galaxy M31.
+- Details: LOG_FILES/2026-11-10_android_dashboard_visual_refinement.txt.
+

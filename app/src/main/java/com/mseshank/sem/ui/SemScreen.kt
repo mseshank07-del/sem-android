@@ -5,7 +5,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,13 +40,44 @@ fun SemScreen(model: SemViewModel) {
         if (BleTransport.permissions().all { granted[it] == true }) model.scan() else model.permissionDenied()
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> uri?.let(model::export) }
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xff65ddba)) else lightColorScheme(primary = Color(0xff006c50))
-    MaterialTheme(colorScheme = colors) {
+    val colors = lightColorScheme(
+        primary = Color(0xff176B87),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xffE3F1F4),
+        onPrimaryContainer = Color(0xff123B49),
+        secondary = Color(0xff2E7D52),
+        background = Color(0xffF5F7F9),
+        surface = Color.White,
+        surfaceVariant = Color(0xffEEF3F6),
+        outline = Color(0xffD9E1E7),
+        onBackground = Color(0xff1F2933),
+        onSurface = Color(0xff1F2933),
+        onSurfaceVariant = Color(0xff637381),
+    )
+    MaterialTheme(
+        colorScheme = colors,
+        shapes = Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        ),
+        typography = Typography(
+            titleLarge = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+            titleMedium = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+            headlineSmall = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+        ),
+    ) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("SEM", style = MaterialTheme.typography.headlineMedium)
-                    Text("${BuildConfig.VERSION_NAME} · ${if (state.origin == RecordOrigin.SIMULATION) "DEMO" else "BLUETOOTH"}", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("SEM", style = MaterialTheme.typography.titleLarge)
+                        Text("Smart Energy Monitor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
+                        Text("${BuildConfig.VERSION_NAME} · ${if (state.origin == RecordOrigin.SIMULATION) "DEMO" else "LIVE"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
                 }
                 TabRow(selectedTabIndex = tab) {
                     listOf("Dashboard", "Devices", "History", "Status").forEachIndexed { index, title ->
