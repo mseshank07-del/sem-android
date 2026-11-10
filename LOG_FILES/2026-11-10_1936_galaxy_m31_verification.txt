@@ -1,0 +1,28 @@
+SEM 0.6.0 — physical Android verification
+10 November 2026, 19:36–19:38 IST
+
+Target: Samsung Galaxy M31 (SM-M315F), Android 12.
+Build: SEM 0.6.0, app source commit 11adbf4.
+APK SHA-256: 51401e08e515ae2215c63a2ff4ea1799ef605f0323b348998a9de9b0274a91c4
+
+1. Installed the debug APK over SEM 0.1.0 without uninstalling or clearing
+   app storage. Confirmed successful launch and installed version 0.6.0.
+2. Ran all 9 Android instrumented tests on the phone. All passed.
+   Coverage included denied-permission handling, SQLite migration and storage,
+   duplicate/conflict handling, malformed messages, CSV formatting, and UI
+   navigation. The UI test recovered 3 missing simulated records and preserved
+   the latest live display during replay.
+3. Force-stopped and reopened SEM. The dashboard restored 4 simulated records
+   with generation still stopped. Opened History and saved the CSV via the
+   Android document picker. Verified its header and 8 metric rows in
+   Downloads/SEM-simulation-history.csv.
+4. Opened Bluetooth mode and verified the Android Nearby devices prompt and
+   Bluetooth-off guidance. Enabled Bluetooth for the scan. The 10-second
+   scan finished with no compatible node found. Returned Bluetooth to its
+   original off setting and switched SEM back to Simulation.
+5. Removed the temporary instrumentation package. SEM 0.6.0 remains installed.
+
+Scope: phone UI, local data, simulation and scan start/completion verified.
+Physical connection to a compatible ESP32, GATT transfer, SD readback, real
+history replay and end-to-end latency still need a matching hardware node.
+No application source code changed.

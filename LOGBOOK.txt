@@ -224,3 +224,14 @@ phone acceptance, ESP32 SD write/readback, sensor accuracy and timing/throughput
 remain hardware acceptance work. Play Store signing/publication is separate.
 -------------------------------------------------------------------------------
 
+10 November 2026, 19:36–19:38 IST — SEM 0.6.0 Galaxy M31 verification
+- Updated the Galaxy M31 (Android 12) from 0.1.0 to 0.6.0 and launched SEM.
+- All 9 Android instrumented tests passed on the phone, including simulator
+  recovery, message validation, deduplication, SQLite and navigation.
+- Confirmed that four simulated records survived a force-stop and restart,
+  then exported them to Downloads as eight metric rows in a CSV file.
+- Verified the Nearby devices permission flow, Bluetooth-off guidance and a
+  completed scan with zero compatible nodes. Restored Bluetooth to off.
+- Real ESP32 connection, microSD readback and hardware timing remain pending.
+- Details: LOG_FILES/2026-11-10_1936_galaxy_m31_verification.txt.
+
