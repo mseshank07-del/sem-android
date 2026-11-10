@@ -251,3 +251,9 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Rebuilt, installed, and visually checked the debug APK on the Galaxy M31.
 - Details: LOG_FILES/2026-11-10_android_dashboard_visual_refinement.txt.
 
+10 November 2026 — Android colour refresh
+- Added stronger navy, teal, amber, and coral-inspired accents after visual review.
+- Added distinct temperature and humidity card colours while preserving readability.
+- Rebuilt and installed the APK on the Galaxy M31; saved readings remained intact.
+- Details: LOG_FILES/2026-11-10_android_color_refresh.txt.
+

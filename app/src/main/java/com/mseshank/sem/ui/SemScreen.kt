@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,18 +69,18 @@ fun SemScreen(model: SemViewModel) {
             headlineSmall = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
         ),
     ) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xffF4F7FA)) {
             Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().background(Color(0xff17324D), MaterialTheme.shapes.medium).padding(horizontal = 16.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("SEM", style = MaterialTheme.typography.titleLarge)
-                        Text("Smart Energy Monitor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("SEM", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        Text("Smart Energy Monitor", style = MaterialTheme.typography.labelSmall, color = Color(0xffB8E8E4))
                     }
-                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
-                        Text("${BuildConfig.VERSION_NAME} · ${if (state.origin == RecordOrigin.SIMULATION) "DEMO" else "LIVE"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    Surface(color = Color(0xffF4B942), shape = MaterialTheme.shapes.small) {
+                        Text("${BuildConfig.VERSION_NAME} · ${if (state.origin == RecordOrigin.SIMULATION) "DEMO" else "LIVE"}", style = MaterialTheme.typography.labelSmall, color = Color(0xff243447), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                     }
                 }
-                TabRow(selectedTabIndex = tab) {
+                TabRow(selectedTabIndex = tab, containerColor = Color(0xff17324D), contentColor = Color.White) {
                     listOf("Dashboard", "Devices", "History", "Status").forEachIndexed { index, title ->
                         Tab(selected = tab == index, onClick = {
                             tab = index
@@ -209,10 +210,22 @@ private fun NodeSelector(state: SemState, onSelect: (String?) -> Unit) {
 @Composable
 private fun ReadingCard(saved: SavedReading) {
     val record = saved.record
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    val cardColor = when {
+        record.metrics.any { it.quantity.contains("temperature", ignoreCase = true) } -> Color(0xfffff3e0)
+        record.metrics.any { it.quantity.contains("humidity", ignoreCase = true) } -> Color(0xffe6f7f5)
+        else -> Color(0xffedf2ff)
+    }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = cardColor), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Node: ${record.id.nodeId} · Record: ${record.id.sequence}", style = MaterialTheme.typography.titleSmall)
-            record.metrics.forEach { metric -> Text("${metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }}: ${String.format(Locale.getDefault(), "%.1f", metric.value)} ${metric.unit}", style = MaterialTheme.typography.headlineSmall) }
+            Text("Node: ${record.id.nodeId} · Record: ${record.id.sequence}", style = MaterialTheme.typography.titleSmall, color = Color(0xff315A7D))
+            record.metrics.forEach { metric ->
+                val metricColor = when {
+                    metric.quantity.contains("temperature", ignoreCase = true) -> Color(0xffD97706)
+                    metric.quantity.contains("humidity", ignoreCase = true) -> Color(0xff087F8C)
+                    else -> Color(0xff315A7D)
+                }
+                Text("${metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }}: ${String.format(Locale.getDefault(), "%.1f", metric.value)} ${metric.unit}", style = MaterialTheme.typography.headlineSmall, color = metricColor)
+            }
             Text(if (record.origin == RecordOrigin.SIMULATION) "Sample type: simulated · SD confirmation: unavailable" else "Sample type: hardware · SD confirmation: reported by device", style = MaterialTheme.typography.bodySmall)
             Text("Saved on phone: ${DateFormat.getDateTimeInstance().format(Date(saved.savedAtMs))}", style = MaterialTheme.typography.bodySmall)
             Text("Measurement time: ${record.measuredAtMs?.let { "${DateFormat.getDateTimeInstance().format(Date(it))} · ${record.timeQuality.wireName}" } ?: "unknown"}", style = MaterialTheme.typography.bodySmall)

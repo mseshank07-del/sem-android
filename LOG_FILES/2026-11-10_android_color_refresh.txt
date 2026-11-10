@@ -1,0 +1,15 @@
+Date: 2026-11-10
+
+Refreshed the Android visual design after review feedback that the first utility theme felt too plain.
+
+Changes:
+- Added a deep navy branded header and navigation bar.
+- Added a teal active navigation accent.
+- Added an amber version/source badge.
+- Added warm amber temperature cards and teal humidity accents.
+- Kept the layout, data, Bluetooth flow, and storage behavior unchanged.
+
+Verification:
+- Unit tests and debug APK build passed.
+- APK installed on Samsung Galaxy M31 without clearing saved readings.
+- Running dashboard screenshot inspected successfully.
