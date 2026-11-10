@@ -10,15 +10,28 @@ android {
         applicationId = "com.mseshank.sem"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.6.0"
+        versionCode = 4
+        versionName = "0.6.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildTypes {
+        create("preview") {
+            initWith(getByName("release"))
+            // Local phone testing can upgrade an existing debug install and keep its data.
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {

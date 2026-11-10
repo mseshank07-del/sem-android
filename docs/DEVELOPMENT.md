@@ -1,4 +1,4 @@
-# Working on SEM 0.6.0
+# Working on SEM
 
 ## Build and tests
 
@@ -16,7 +16,9 @@ export ANDROID_SERIAL=emulator-5554
 ./gradlew connectedDebugAndroidTest
 ```
 
-The automated Android test suite installs and removes test packages; use an emulator with test data. Physical-phone installation is deferred by the owner's current plan. When ready, install the debug APK over the old app without clearing data.
+Use an emulator or a phone where adding simulated test readings is acceptable. The instrumentation suite targets the debug build.
+
+For local phone performance testing, run `./gradlew assemblePreview` and install `app/build/outputs/apk/preview/app-preview.apk`. This build enables code optimization and uses the local debug signing key, so it can update an app signed with that same key while preserving data. Use normal release signing for distribution.
 
 ## Code map
 

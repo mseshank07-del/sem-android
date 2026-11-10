@@ -235,3 +235,12 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Real ESP32 connection, microSD readback and hardware timing remain pending.
 - Details: LOG_FILES/2026-11-10_1936_galaxy_m31_verification.txt.
 
+10 November 2026, 19:50 IST — SEM 0.6.1 navigation performance
+- History renders visible cards on demand, and tabs open at the top.
+- Installed the optimized local preview APK on the Galaxy M31. Across two
+  repeat runs, 95th-percentile frame time was 30–38 ms versus 117 ms for the
+  original debug APK. Brief stutters still appeared in the frame counts.
+- All 8 unit and 9 on-device debug tests passed. The preview launched and
+  restored eight saved simulation readings after the update.
+- Details: LOG_FILES/2026-11-10_1950_tab_performance.txt.
+

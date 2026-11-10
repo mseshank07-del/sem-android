@@ -1,0 +1,32 @@
+SEM 0.6.1 — tab navigation performance
+10 November 2026, 19:50 IST
+
+Reported issue: delays when switching between Dashboard, Devices and other
+tabs on the Galaxy M31 (Android 12).
+
+Changes:
+- History composes cards as they come into view instead of laying out every
+  record on the page. Other tabs start with a fresh scroll position.
+- Added an optimized, non-debuggable local preview build. It uses the local
+  debug signing key to update the existing app and preserve saved readings.
+- Compared other UI changes, including lazy rendering for every tab, a static
+  tab bar, and preloading tab pages. Those trials did not improve frame times
+  on this phone and were removed.
+
+Verification:
+- Tested 32 scripted tab switches per run in stopped simulation mode on
+  the Galaxy M31. The original 0.6.0 debug APK measured 117 ms at the 95th
+  percentile and 150 ms at the 99th percentile. Two 0.6.1 preview runs
+  measured 38 and 30 ms at the 95th percentile and 73 and 69 ms at the 99th.
+  The median stayed at 18 ms. Android's janky frame share was 8.43% for
+  the baseline and 9.49% / 9.83% for the preview runs. This comparison
+  includes both UI changes and build optimization, with a small saved
+  simulation history. It does not isolate the gain of each change.
+- All 8 JVM unit tests and 9 Android debug tests passed. Lint and both APK
+  builds passed. The signed preview APK launched and restored eight saved
+  readings, with generation stopped. The preview remains installed.
+- Preview SHA-256:
+  541053ee19e76b50f4442c894a700eb6ab74ed1aef763928fe721f19bc4c3293
+
+Remaining checks: user-perceived tab responsiveness and timing while
+streaming from a compatible ESP32.
