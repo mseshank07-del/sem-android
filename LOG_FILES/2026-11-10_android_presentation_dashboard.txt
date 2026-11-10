@@ -1,0 +1,17 @@
+Date: 2026-11-10
+
+Reworked the first Android dashboard screen into a presentation-ready product overview.
+
+Changes:
+- Added a branded hero panel explaining the SEM purpose.
+- Added clear Start live demo and View devices actions.
+- Added separate temperature and humidity metric cards.
+- Added a system-status card showing mode and records stored.
+- Kept trends and node selection below the primary summary.
+- Preserved receiver, BLE, storage, and navigation behavior.
+
+Verification:
+- Unit tests and debug APK build passed.
+- APK installed on the Samsung Galaxy M31 without clearing data.
+- Existing saved records remained available.
+- Dashboard screenshot inspected successfully.

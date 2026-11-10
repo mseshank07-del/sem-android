@@ -116,28 +116,32 @@ fun SemScreen(model: SemViewModel) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when (tab) {
                             0 -> {
-                                Text(if (state.origin == RecordOrigin.SIMULATION) "Simulation only — no hardware connected" else "Live sensor workspace", style = MaterialTheme.typography.titleLarge)
-                                Text(if (state.origin == RecordOrigin.SIMULATION) "Generated readings practise the receive/save/recover path. No SD card has been read or written." else "Sensor → SD save → SD readback → Bluetooth → this phone")
-                                if (state.origin == RecordOrigin.SIMULATION) {
-                                    Button(onClick = model::toggleDemo, enabled = !state.loading) { Text(if (state.running) "Stop demo" else "Start demo") }
-                                    Text(if (state.running) "Demo running · every 2 seconds" else "Demo stopped")
-                                } else {
-                                    Text("${state.ble.phase} · ${state.ble.detail}")
-                                    Text("Keep SEM open for live readings. Reconnect to recover SD history after leaving the app.")
+                                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xff17324D)), shape = MaterialTheme.shapes.large) {
+                                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text("SMART ENERGY MONITOR", style = MaterialTheme.typography.labelMedium, color = Color(0xffB8E8E4))
+                                        Text("Environmental intelligence for every node.", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                        Text("Capture • store • recover • understand", color = Color(0xffD6E6EF))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(onClick = model::toggleDemo, enabled = !state.loading, colors = ButtonDefaults.buttonColors(containerColor = Color(0xff20A39E), contentColor = Color.White)) { Text(if (state.running) "Stop demo" else "Start live demo") }
+                                            OutlinedButton(onClick = { tab = 1 }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) { Text("View devices") }
+                                        }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    DashboardMetric("LATEST TEMPERATURE", (state.liveLatest ?: state.latest)?.record?.metrics?.firstOrNull { it.quantity.contains("temperature", true) }?.let { String.format(Locale.getDefault(), "%.1f °C", it.value) } ?: "—", Color(0xfffff0d5), Color(0xffC66A00), Modifier.weight(1f))
+                                    DashboardMetric("RELATIVE HUMIDITY", (state.liveLatest ?: state.latest)?.record?.metrics?.firstOrNull { it.quantity.contains("humidity", true) }?.let { String.format(Locale.getDefault(), "%.1f %%", it.value) } ?: "—", Color(0xffdff7f4), Color(0xff087F8C), Modifier.weight(1f))
+                                }
+                                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("System status", style = MaterialTheme.typography.titleMedium); Text(if (state.origin == RecordOrigin.SIMULATION) "DEMO MODE" else "LIVE", color = Color(0xff087F8C), style = MaterialTheme.typography.labelMedium) }
+                                        Text(if (state.origin == RecordOrigin.SIMULATION) "Virtual node active · receiver path ready" else "${state.ble.phase} · ${state.ble.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${state.savedCount} records stored on this phone", style = MaterialTheme.typography.titleSmall)
+                                        if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xff20A39E))
+                                    }
                                 }
                                 NodeSelector(state, model::selectNode)
-                                Text("Phone records saved: ${state.savedCount}", style = MaterialTheme.typography.titleMedium)
-                                Text(state.message)
-                                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                (state.liveLatest ?: state.latest)?.let { saved ->
-                                    Text(if (state.liveLatest != null) "Latest live sample" else "Most recently saved sample · may include recovered history", style = MaterialTheme.typography.labelLarge)
-                                    ReadingCard(saved)
-                                    val summary = state.summaries[saved.record.id.nodeId to saved.record.id.logId]
-                                    Text(if (summary == null) "SD / sensor state: awaiting node summary" else
-                                        "SD: ${summary.sdStatus} · Sensor: ${summary.sensorStatus}${if (state.origin == RecordOrigin.SIMULATION) " (simulated)" else " (device reported)"}")
-                                    saved.record.metrics.take(4).forEach { metric -> Trend(state, saved, metric) }
-                                } ?: Text("No saved readings for this source and node yet.")
-                                Text(state.recovery)
+                                (state.liveLatest ?: state.latest)?.let { saved -> saved.record.metrics.take(4).forEach { metric -> Trend(state, saved, metric) } } ?: Text("No saved readings for this source and node yet.")
+                                Text(state.recovery, style = MaterialTheme.typography.bodySmall)
                             }
                             1 -> {
                                 Text("Data source", style = MaterialTheme.typography.titleLarge)
@@ -191,6 +195,16 @@ fun SemScreen(model: SemViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DashboardMetric(label: String, value: String, background: Color, foreground: Color, modifier: Modifier = Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = background), shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = foreground)
+            Text(value, style = MaterialTheme.typography.headlineSmall, color = foreground)
         }
     }
 }

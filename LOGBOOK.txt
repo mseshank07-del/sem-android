@@ -257,3 +257,9 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Rebuilt and installed the APK on the Galaxy M31; saved readings remained intact.
 - Details: LOG_FILES/2026-11-10_android_color_refresh.txt.
 
+10 November 2026 — Android presentation dashboard
+- Rebuilt the first screen around a branded hero panel, metric cards, and system status card.
+- Focused the first impression on the product purpose and live monitoring value.
+- Verified the rebuilt APK on the Galaxy M31 with saved records preserved.
+- Details: LOG_FILES/2026-11-10_android_presentation_dashboard.txt.
+
