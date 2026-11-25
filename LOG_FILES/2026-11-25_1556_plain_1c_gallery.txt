@@ -1,0 +1,5 @@
+25 November 2026, 15:56 IST
+
+- Captured Dashboard, Dashboard with chart axes, Devices, History and Status from the installed optimized SEM 0.8.0 APK in the Android emulator.
+- Used temporary test readings for the gallery. Included the PNGs and the verified installable preview APK in Git.
+- Verified APK SHA-256: 0920783cd0cc64d17a6488a7b9a39809743f6f12c564d1a87539881122623564.

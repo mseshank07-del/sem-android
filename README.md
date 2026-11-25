@@ -37,7 +37,13 @@ export JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`. Build outputs, SDK paths, signing keys and credentials are excluded from Git. Source, tests, documentation and dated logs are tracked.
+Local builds go under `app/build/outputs/apk/`. The [SEM Android 0.8.0 APK](artifacts/SEM-Android-0.8.0.apk) is the signed preview for sideloading. SDK paths, signing keys, credentials and routine build outputs stay out of Git.
+
+## Plain 1C screenshots
+
+[Dashboard](docs/screenshots/plain-1c/dashboard.png) · [Dashboard with chart axes](docs/screenshots/plain-1c/dashboard-chart.png) · [Devices](docs/screenshots/plain-1c/devices.png) · [History](docs/screenshots/plain-1c/history.png) · [Status](docs/screenshots/plain-1c/status.png)
+
+Captured from SEM 0.8.0 in the Android emulator using temporary test readings. The APK starts with an empty history on a fresh device.
 
 ## Start here
 

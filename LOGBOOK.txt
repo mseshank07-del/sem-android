@@ -300,3 +300,7 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Applied Plain 1C and its four-screen flow to SEM 0.8.0.
 - Details: LOG_FILES/2026-11-25_1553_plain_1c_ui.txt.
 
+25 November 2026, 15:56 IST — Plain 1C screenshots and APK
+- Captured five emulator screenshots and included the signed SEM 0.8.0 APK in the Android repository.
+- Details: LOG_FILES/2026-11-25_1556_plain_1c_gallery.txt.
+
