@@ -3,8 +3,6 @@ package com.mseshank.sem.ui
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.mseshank.sem.data.ble.BleState
 import com.mseshank.sem.data.ble.BleTransport
 import com.mseshank.sem.data.local.LocalReadingRepository
@@ -32,12 +30,14 @@ data class SemState(
 )
 
 /** Bluetooth session and locally saved hardware readings. */
-class SemViewModel(application: Application) : AndroidViewModel(application) {
+class SemSession(private val application: Application) {
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val repository = LocalReadingRepository(application)
     private val receiver = RecordReceiver(repository)
     private val mutableState = MutableStateFlow(SemState())
     val state = mutableState.asStateFlow()
     private val ble = BleTransport(application)
+    val connectionState get() = ble.state
     private val assembler = FrameAssembler()
     private var generation = 0L
     private data class Incoming(val generation: Long, val text: String)
@@ -47,7 +47,6 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     private val blocked = mutableSetOf<Pair<String, String>>()
     private var recoveryTimer: Job? = null
     private var refreshToken = 0L
-    private var isForeground = true
     private var frameTicker: Job? = null
     private val liveByNode = mutableMapOf<String, SavedReading>()
 
@@ -55,18 +54,18 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
         ble.onBytes = ::acceptBytes
         ble.onReset = ::resetSession
         ble.onReady = { send(RecoveryProtocol.hello()); note("Connected; requested SD log summary") }
-        viewModelScope.launch { ble.state.collect { info ->
+        sessionScope.launch { ble.state.collect { info ->
             val old = state.value.ble
             mutableState.update { it.copy(ble = info) }
+            if (info.ready) startFrameTicker() else frameTicker?.cancel()
             if (old.phase != info.phase) note("${info.phase}: ${info.detail}")
         } }
-        viewModelScope.launch { for (message in incoming) {
+        sessionScope.launch { for (message in incoming) {
             if (message.generation != generation) continue
             try { receive(message) }
             catch (error: CancellationException) { throw error }
             catch (error: Exception) { reject("Invalid message: ${error.message?.take(120) ?: "unknown fields"}") }
         } }
-        startFrameTicker()
         refresh("Saved readings restored from this phone")
     }
 
@@ -78,6 +77,11 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     fun scan() { ble.scan() }
     fun connect(address: String) { ble.connect(address) }
     fun disconnect() { ble.disconnect() }
+    fun connectionStartFailed() {
+        val message = "Could not start background collection. Open SEM and try connecting again."
+        note(message)
+        mutableState.update { it.copy(message = message) }
+    }
     fun permissionDenied() {
         val message = "Allow Nearby devices in app settings to scan for a sensor."
         note(message)
@@ -88,20 +92,11 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
         if (!send(RecoveryProtocol.hello())) mutableState.update { it.copy(recovery = "Connect to a node first") }
     }
 
-    fun foreground(value: Boolean) {
-        isForeground = value
-        if (!value) {
-            frameTicker?.cancel()
-            resetSession()
-        } else startFrameTicker()
-        ble.setForeground(value)
-    }
-
     fun export(uri: Uri) {
         val snapshot = state.value
-        viewModelScope.launch {
+        sessionScope.launch {
             try {
-                val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt") ?: error("No document output")
+                val output = application.contentResolver.openOutputStream(uri, "wt") ?: error("No document output")
                 repository.exportCsv(output, snapshot.selectedNode, RecordOrigin.HARDWARE)
                 mutableState.update { it.copy(message = "CSV exported") }; note("CSV exported for selected node filter")
             } catch (error: CancellationException) { throw error }
@@ -121,7 +116,7 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     }
     private fun startFrameTicker() {
         if (frameTicker?.isActive == true) return
-        frameTicker = viewModelScope.launch { while (isActive) {
+        frameTicker = sessionScope.launch { while (isActive) {
             delay(1_000); assembler.expire(SystemClock.elapsedRealtime())?.let { reject(it.reason) }
         } }
     }
@@ -179,7 +174,7 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun recoverNext() {
-        if (pending != null || !isForeground) return
+        if (pending != null || !state.value.ble.ready) return
         val epoch = generation
         for (summary in state.value.summaries.values) {
             if (summary.sdStatus != "ready" || summary.lastSequence == null) continue
@@ -210,7 +205,7 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     }
     private fun armRecoveryTimeout(epoch: Long) {
         recoveryTimer?.cancel()
-        recoveryTimer = viewModelScope.launch {
+        recoveryTimer = sessionScope.launch {
             delay(12_000)
             if (epoch == generation) { pending = null; note("History request timed out; retrying missing records"); recoverNext() }
         }
@@ -245,7 +240,7 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
     private fun refresh(message: String? = null) {
         val token = ++refreshToken
         val before = state.value
-        viewModelScope.launch {
+        sessionScope.launch {
             try {
                 val snapshot = repository.snapshot(before.selectedNode, RecordOrigin.HARDWARE, 50, before.page * 50)
                 val nodes = repository.nodes(RecordOrigin.HARDWARE)
@@ -256,10 +251,5 @@ class SemViewModel(application: Application) : AndroidViewModel(application) {
             catch (error: Exception) { mutableState.update { it.copy(loading = false, message = "Could not load phone storage. Close and reopen SEM to retry.") }; note("Storage read failed") }
         }
     }
-    override fun onCleared() {
-        viewModelScope.cancel()
-        ble.close(); incoming.close()
-        // Closing waits for active database work; all data access uses this ViewModel's single store.
-        repository.close(); super.onCleared()
-    }
+
 }

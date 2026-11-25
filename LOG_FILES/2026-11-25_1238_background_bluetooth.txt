@@ -1,0 +1,6 @@
+25 November 2026, 12:38 IST
+
+- Moved the BLE receiver and storage session out of the activity. A connected-device foreground service starts on Connect and exposes a Stop collection notification action. Disconnect and exhausted retries stop the service.
+- Unit tests, Android lint and the optimized APK build passed. Installed version 0.7.2 over the previous build on the Redmi Note 14 Pro+.
+- Connected to the physical ESP32 in SEM, switched to Android Home at 12:38:08, confirmed the same foreground service was active while the launcher was foreground, then opened SEM at 12:38:21. The app was still Connected and showed a live reading saved at 12:38:19, before reopening, and 363 records stored.
+- The test covers switching away and back. Force-stop, reboot, long screen-off periods and OEM battery policies were not part of this check. The ESP32 continues to act as the SD history source whenever the phone disconnects.

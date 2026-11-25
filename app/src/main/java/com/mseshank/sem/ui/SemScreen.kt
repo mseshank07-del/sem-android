@@ -1,6 +1,8 @@
 package com.mseshank.sem.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mseshank.sem.BuildConfig
+import com.mseshank.sem.CollectionService
 import com.mseshank.sem.data.ble.BleTransport
 import com.mseshank.sem.data.local.SavedReading
 import com.mseshank.sem.domain.model.Metric
@@ -43,10 +46,25 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 @Composable
-fun SemScreen(model: SemViewModel) {
+fun SemScreen(model: SemSession) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
+    var pendingAddress by rememberSaveable { mutableStateOf<String?>(null) }
+    var notificationPromptShown by rememberSaveable { mutableStateOf(false) }
+    fun startCollection(address: String) {
+        try {
+            CollectionService.start(context, address)
+        } catch (_: IllegalStateException) {
+            model.connectionStartFailed()
+        } catch (_: SecurityException) {
+            model.connectionStartFailed()
+        }
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingAddress?.let(::startCollection)
+        pendingAddress = null
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (BleTransport.permissions().all { granted[it] == true }) model.scan() else model.permissionDenied()
     }
@@ -159,6 +177,7 @@ fun SemScreen(model: SemViewModel) {
                             1 -> {
                                 Text("Bluetooth devices", style = MaterialTheme.typography.titleLarge)
                                 Text("Power the ESP32 nearby and disconnect any other Bluetooth app using it.")
+                                Text("SEM can keep saving while you use other apps. Tap Disconnect to stop.", style = MaterialTheme.typography.bodySmall)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("${state.ble.phase} · ${state.ble.detail}")
                                     Button(onClick = { permission.launch(BleTransport.permissions()) }, enabled = state.ble.phase != "Scanning") { Text("Scan for SEM nodes") }
@@ -172,9 +191,19 @@ fun SemScreen(model: SemViewModel) {
                                         OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
                                             Text(device.name, style = MaterialTheme.typography.titleMedium)
                                             Text("${device.address} · ${device.rssi} dBm")
-                                            Button(onClick = { model.connect(device.address) }, enabled = !state.ble.ready && state.ble.phase !in listOf("Connecting", "Preparing", "Reconnecting")) { Text("Connect ${device.name}") }
+                                            Button(onClick = {
+                                                if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationPromptShown &&
+                                                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                                ) {
+                                                    notificationPromptShown = true
+                                                    pendingAddress = device.address
+                                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                } else startCollection(device.address)
+                                            }, enabled = pendingAddress == null && !state.ble.ready &&
+                                                state.ble.phase !in listOf("Connecting", "Preparing", "Reconnecting")) { Text("Connect ${device.name}") }
                                         } }
                                     }
+                                    Text(state.message, style = MaterialTheme.typography.bodySmall)
                                 }
                                 Text("Saved nodes: ${state.nodes.size}", style = MaterialTheme.typography.titleMedium)
                                 state.nodes.forEach { node -> Text(node) }

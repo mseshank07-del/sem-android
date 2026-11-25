@@ -26,7 +26,8 @@ For local phone performance testing, run `./gradlew assemblePreview` and install
 |---|---|
 | MainActivity.kt | Lifecycle, theme system bars, ViewModel ownership |
 | ui/SemScreen.kt | Dashboard, devices, history, diagnostics, document/permission launchers |
-| ui/SemViewModel.kt | Receive queue, state, generation guards, ACK/recovery scheduling, lifecycle |
+| ui/SemSession.kt | Process-scoped receiver state, frame queue, acknowledgements and recovery |
+| CollectionService.kt | Android connected-device service, collection notification and stop action |
 | data/ble/BleTransport.kt | Service-filtered native BLE scan/GATT, writes, timeouts/reconnect |
 | data/simulated/SimulatedPeripheral.kt | Virtual logs, fragmented notifications and recovery responses |
 | data/simulated/SimulatedReadingSource.kt | Deterministic generated sample values |
@@ -49,7 +50,7 @@ Source/disconnect generations prevent a completed asynchronous save from being a
 
 History loads 50 records per page. The dashboard's last live sample is retained separately so SD replay cannot replace it with an older historical value. After process restart it labels the stored fallback explicitly. Charts use up to 20 samples from the same node/log/sensor/unit, ordered by record sequence.
 
-Bluetooth is foreground-only. Leaving the app stops simulator/radio/timer work; rotation retains the ViewModel. Recovery resumes after the owner reconnects. There is no foreground service in this version.
+The activity reads the shared session from the application. Connecting starts a foreground service while the app is visible. The service observes the Bluetooth phase and stops after explicit disconnect or exhausted retries. A stopped process requires a fresh connection, after which recovery resumes from the phone’s saved records.
 
 ## Sources consulted
 

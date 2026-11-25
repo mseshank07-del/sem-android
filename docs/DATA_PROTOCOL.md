@@ -99,4 +99,4 @@ No ACK is sent for malformed/corrupt/conflicting data or a failed save. Missing 
 
 ## Foreground and hardware acceptance
 
-Leaving the app releases the connection. The ESP32 keeps logging to SD while the phone is absent. Reconnect -> HELLO -> summaries -> persisted-gap recovery. There is no zero-latency or continuous-background claim. Tune timing/batch limits only after testing real SD readback, MTU, throughput and Android 12 behaviour on the Galaxy M31.
+An active Android collection service can continue saving over Bluetooth when the app screen is closed. If the phone disconnects, the ESP32 keeps logging to SD. Reconnect -> HELLO -> summaries -> persisted-gap recovery. End-to-end latency and sustained throughput need separate measurement.

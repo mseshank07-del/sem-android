@@ -1,6 +1,6 @@
 # SEM Android
 
-Version **0.7.1** — Bluetooth monitoring and microSD history for the SEM sensor node.
+Version **0.7.2** — Bluetooth monitoring and microSD history for the SEM sensor node.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:
 
@@ -24,7 +24,7 @@ The ESP32-S3 and Redmi Note 14 Pro+ completed a physical SD readback, Bluetooth 
 
 - Minimum Android: 8.0/API 26; target/compile SDK: 36.
 - One active BLE peripheral at a time; stored records support multiple nodes and logs. A gateway can relay records for several nodes through that connection.
-- Live reception requires SEM to remain foreground. Leaving the app releases the connection; reconnect and recover available SD history later.
+- An active connection uses an Android connected-device service so collection can continue while the dashboard is closed. Stop it from Devices or the collection notification. If the service stops, the ESP32 can keep logging to SD and SEM can recover the missed records on reconnection.
 - History and export include hardware records. Older simulation records remain isolated in local storage. SD confirmation is reported by the sensor node.
 - No internet/server/cloud account or ML is required. CRC detects accidental corruption and provides no authentication/encryption guarantee.
 

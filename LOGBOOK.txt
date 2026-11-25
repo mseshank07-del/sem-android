@@ -292,3 +292,7 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Updated the ESP32 from a three-second interval to the DHT22's two-second minimum. Verified SD writes/readback and BLE replay.
 - Details: LOG_FILES/2026-11-25_1225_live_charts.txt.
 
+25 November 2026, 12:38 IST — Background Bluetooth collection
+- Installed SEM 0.7.2 on the Redmi. Verified it saved a live reading while the phone was on Home and returned to Dashboard with the same Bluetooth connection.
+- Details: LOG_FILES/2026-11-25_1238_background_bluetooth.txt.
+

@@ -12,7 +12,9 @@ Choose **Devices → Scan for SEM nodes**, grant Bluetooth access if asked, then
 
 If Bluetooth/permissions are off, use the settings buttons. Android 8–11 also needs phone Location enabled for this scanning method. A phone already using another BLE client may need that client disconnected first.
 
-Stay in SEM for live reception. Leaving it releases the radio. When you return, reconnect and SD history recovery is automatic after the node sends its summaries. An unexpected connection loss gets three retry attempts; you can manually scan/connect again afterwards.
+Start the Bluetooth connection while SEM is open. Collection can continue while you switch apps. If you allow notifications, the SEM collection notification includes **Stop collection**. You can also stop from **Devices → Disconnect**. If Android stops the app or the board goes out of range, reconnect to recover available SD history. An unexpected connection loss gets up to three retry attempts.
+
+The phone can use its own battery. The ESP32 can be powered through its USB port from a suitable USB power adapter or power bank. The laptop is useful for firmware uploads and diagnostics.
 
 ## History
 

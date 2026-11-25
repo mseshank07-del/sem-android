@@ -54,7 +54,6 @@ class BleTransport(private val context: Context) : Closeable {
     private var writing = false
     private var reconnectAddress: String? = null
     private var retries = 0
-    private var foreground = true
     private var operationTimeout: Runnable? = null
     private var retryTask: Runnable? = null
     private var closed = false
@@ -85,7 +84,7 @@ class BleTransport(private val context: Context) : Closeable {
     }
 
     fun scan() {
-        if (!available() || !foreground) return
+        if (!available()) return
         disconnect()
         mutableState.value = BleState("Scanning", "Scanning for 10 seconds…")
         val callback = object : ScanCallback() {
@@ -120,14 +119,14 @@ class BleTransport(private val context: Context) : Closeable {
     }
 
     fun connect(address: String) {
-        if (!available() || !foreground) return
+        if (!available()) return
         disconnect()
         reconnectAddress = address; retries = 0
         open(address)
     }
 
     private fun open(address: String) {
-        if (!available() || !foreground || closed) return
+        if (!available()) return
         stopScan(); closeGatt()
         publish("Connecting", "Connecting to the selected node…")
         try {
@@ -180,7 +179,7 @@ class BleTransport(private val context: Context) : Closeable {
             clearTimeout()
             if (status != BluetoothGatt.GATT_SUCCESS) { failed("Notification subscription failed"); return }
             retries = 0
-            publish("Connected", "Ready for SD-confirmed records · keep SEM open", true)
+            publish("Connected", "Saving SD-confirmed readings in the background", true)
             onReady()
         }
         override fun onCharacteristicChanged(device: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
@@ -231,7 +230,7 @@ class BleTransport(private val context: Context) : Closeable {
     private fun failed(reason: String) {
         closeGatt(); onReset()
         val address = reconnectAddress
-        if (address != null && foreground && !closed && retries < 3) {
+        if (address != null && !closed && retries < 3) {
             retries++
             publish("Reconnecting", "$reason Retry $retries of 3…")
             retryTask?.let(handler::removeCallbacks)
@@ -247,10 +246,6 @@ class BleTransport(private val context: Context) : Closeable {
     fun disconnect() {
         stopScan(); reconnectAddress = null; retryTask?.let(handler::removeCallbacks); retryTask = null
         closeGatt(); onReset(); publish("Disconnected", "Receiver stopped. Saved history remains on the phone.")
-    }
-    fun setForeground(value: Boolean) {
-        foreground = value
-        if (!value) { disconnect(); publish("Paused", "Reopen SEM and connect to recover records from SD") }
     }
     override fun close() { closed = true; disconnect(); handler.removeCallbacksAndMessages(null) }
 }
