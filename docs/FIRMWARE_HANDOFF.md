@@ -1,6 +1,10 @@
 # Handoff for the ESP32/SD team
 
-The Android app is prepared for the version 1 contract in [DATA_PROTOCOL.md](DATA_PROTOCOL.md). No firmware flash or SD operation was performed while hardware was unavailable.
+The Android app is prepared for the version 1 contract in [DATA_PROTOCOL.md](DATA_PROTOCOL.md). The [ESP32-S3 SPI microSD sketch](../firmware/SemSdNode/SemSdNode.ino) compiles against Arduino ESP32 3.3.12 with the DHT and Adafruit Unified Sensor libraries. Hardware validation is pending.
+
+For the hardware build, set `SEM_SD_SCK`, `SEM_SD_MISO`, `SEM_SD_MOSI` and `SEM_SD_CS` as compiler definitions using the verified SPI wiring. The sketch uses GPIO 4 and DHT22 decoding based on the earlier candidate. Confirm those settings on the physical sensor before using its readings. An SDMMC-connected slot needs a different storage setup.
+
+The sketch appends to `/sem-v1.bin`, closes and reopens the file, validates the stored record, then sends it. It keeps one log per card, preserves its ID across reboot, and paces history replay one record at a time. ACKs leave records on SD. A damaged tail stops logging pending inspection. Log rotation, card-full and power-loss acceptance, clock sync, and latency measurement remain open.
 
 ## Implement in firmware
 

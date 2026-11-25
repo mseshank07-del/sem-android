@@ -1,0 +1,7 @@
+25 November 2026, 12:00 IST
+
+- Android: confirmed the running SEM 0.6.1 dashboard on the authorized Redmi Note 14 Pro+. Android's USB controls rejected automated taps and the USB install of the temporary instrumentation package.
+- ESP32: identified ESP32-S3 with 16 MB flash. Read 0x000000 through 0x14ffff using the native USB port and esptool ROM mode after the stub read stalled. The current app0 SHA-256 matched the earlier backup. The binary is stored outside Git.
+- Added firmware/SemSdNode/SemSdNode.ino for DHT acquisition, SPI card append and verified readback, SEM1 BLE notifications, log summary, and history replay. Built with Arduino ESP32 3.3.12 and compile-only GPIO values. Physical SD GPIOs, sensor decoding, recovery and latency still need verification.
+- Confirmed the existing Bluetooth firmware exposes a notify-only characteristic and sends plain temperature and humidity text. A repeat scan still detected ESP32_Sensor.
+- Reviewed both photos. They show a SanDisk microSD-to-SD adapter. The ESP32 card reader and wiring are outside the frame. Kept the power recommendation at 3.3 V pending identification of the reader.

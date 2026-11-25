@@ -263,3 +263,10 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Verified the rebuilt APK on the Galaxy M31 with saved records preserved.
 - Details: LOG_FILES/2026-11-10_android_presentation_dashboard.txt.
 
+25 November 2026, 12:00 IST — Redmi and ESP32 SD integration preparation
+- Confirmed SEM 0.6.1 opened on the Redmi Note 14 Pro+ and identified the ESP32-S3 over USB.
+- Backed up the boot and app0 flash region locally. The app0 digest matches the original October backup.
+- Added and compiled a candidate ESP32-S3 sketch for SPI microSD save/readback and SEM1 Bluetooth delivery.
+- The firmware upload and physical acceptance are pending confirmation of the SD wiring.
+- Details: LOG_FILES/2026-11-25_1200_redmi_sd_preparation.txt.
+
