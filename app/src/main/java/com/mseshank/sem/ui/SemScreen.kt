@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -94,6 +95,7 @@ fun SemScreen(model: SemSession) {
         tab = index
         if (index == 0 && state.page != 0) model.nextPage(-state.page)
     }
+    BackHandler(enabled = tab != 0) { selectTab(0) }
     MaterialTheme(
         colorScheme = lightColorScheme(
             primary = Blue, onPrimary = Paper,
@@ -218,9 +220,9 @@ private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     PaperPanel(Modifier.fillMaxWidth()) {
-        DashboardRow("Humidity", reading?.metric("humidity")?.display() ?: "—") { }
+        DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onTab(2) }
         HorizontalDivider(color = Border)
-        DashboardRow("History", "${state.savedCount} records") { onTab(2) }
+        DashboardRow("Temperature history", "View readings") { onTab(2) }
         HorizontalDivider(color = Border)
         DashboardRow("Devices", "${state.nodes.size} saved") { onTab(1) }
     }

@@ -1,0 +1,7 @@
+25 November 2026, 16:45 IST — History actions and back navigation fix
+
+- Fixed the Humidity history action so it opens the History page.
+- Added a separate Temperature history action below it.
+- Added Compose back handling: from Devices, History, or another secondary section, Android Back returns to Dashboard instead of closing SEM.
+- Bumped the Android release to SEM 0.9.1.
+- Verification: testDebugUnitTest, lintDebug, and assemblePreview passed.
