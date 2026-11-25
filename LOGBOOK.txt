@@ -287,3 +287,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Added SD card readings and CSV export labels. Installed the optimized APK on the Redmi and verified it restored 107 hardware records.
 - Details: LOG_FILES/2026-11-25_1218_hardware_only_apk.txt.
 
+25 November 2026, 12:25 IST — Live chart axes and DHT22 cadence
+- Added temperature/humidity grid lines, labeled time and value axes, and a live/save-time indicator.
+- Updated the ESP32 from a three-second interval to the DHT22's two-second minimum. Verified SD writes/readback and BLE replay.
+- Details: LOG_FILES/2026-11-25_1225_live_charts.txt.
+

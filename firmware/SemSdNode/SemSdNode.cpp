@@ -19,7 +19,8 @@ constexpr char rxId[] = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 constexpr char txId[] = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 constexpr char logPath[] = "/sem-v1.bin";
 constexpr uint32_t logMagic = 0x314d4553;
-constexpr uint32_t intervalMs = 3000;
+// DHT22 needs at least two seconds between fresh sensor reads.
+constexpr uint32_t intervalMs = 2000;
 DHT sensor(4, DHT22);
 struct Header { uint32_t magic, idHigh, idLow; };
 struct Sample { uint32_t boot, uptime, sequence; float temperature, humidity; uint32_t crc; };

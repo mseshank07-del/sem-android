@@ -15,21 +15,32 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mseshank.sem.BuildConfig
 import com.mseshank.sem.data.ble.BleTransport
 import com.mseshank.sem.data.local.SavedReading
 import com.mseshank.sem.domain.model.Metric
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 @Composable
 fun SemScreen(model: SemViewModel) {
@@ -133,8 +144,9 @@ fun SemScreen(model: SemViewModel) {
                                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text("Bluetooth status", style = MaterialTheme.typography.titleMedium)
                                         Text("${state.ble.phase} · ${state.ble.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        if (state.liveLatest == null && state.latest != null) {
-                                            Text("Showing last saved reading", style = MaterialTheme.typography.bodySmall)
+                                        (state.liveLatest ?: state.latest)?.let { reading ->
+                                            val label = if (state.liveLatest != null) "Latest live reading saved" else "Showing last saved reading"
+                                            Text("$label · ${DateFormat.getTimeInstance().format(Date(reading.savedAtMs))}", style = MaterialTheme.typography.bodySmall)
                                         }
                                         Text("${state.savedCount} records stored on this phone", style = MaterialTheme.typography.titleSmall)
                                         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xff20A39E))
@@ -237,25 +249,84 @@ private fun ReadingCard(saved: SavedReading) {
 @Composable
 private fun Trend(state: SemState, latest: SavedReading, metric: Metric) {
     val record = latest.record
-    val points = state.recent.filter { it.record.id.nodeId == record.id.nodeId && it.record.id.logId == record.id.logId }
-        .sortedBy { it.record.id.sequence }.mapNotNull { saved ->
-            saved.record.metrics.find { it.sensorId == metric.sensorId && it.quantity == metric.quantity && it.unit == metric.unit }
-                ?.let { saved.record.id.sequence to it.value }
-        }.takeLast(20)
-    if (points.size < 2) return
-    val color = MaterialTheme.colorScheme.primary
-    Text("${metric.quantity.replace('_', ' ')} trend · ${record.id.nodeId}", style = MaterialTheme.typography.titleMedium)
-    Text("${points.size} samples by record sequence · ${String.format(Locale.getDefault(), "%.1f–%.1f %s", points.minOf { it.second }, points.maxOf { it.second }, metric.unit)}", style = MaterialTheme.typography.bodySmall)
-    Canvas(Modifier.fillMaxWidth().height(100.dp).semantics { contentDescription = "${metric.quantity} trend for ${points.size} saved samples, minimum ${points.minOf { it.second }}, maximum ${points.maxOf { it.second }} ${metric.unit}" }) {
-        val min = points.minOf { it.second }; val max = points.maxOf { it.second }
-        val span = (max - min).coerceAtLeast(0.01)
-        val xSpan = (points.last().first - points.first().first).coerceAtLeast(1).toDouble()
-        val path = Path()
-        points.forEachIndexed { index, pair ->
-            val x = ((pair.first - points.first().first) / xSpan * size.width).toFloat()
-            val y = (size.height - 6 - (pair.second - min) / span * (size.height - 12)).toFloat()
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    val samples = remember(state.recent, latest, metric.sensorId, metric.quantity, metric.unit) {
+        (state.recent + latest)
+            .filter { it.record.id.nodeId == record.id.nodeId && it.record.id.logId == record.id.logId }
+            .distinctBy { it.record.id }
+            .sortedBy { it.record.id.sequence }
+            .mapNotNull { saved ->
+                saved.record.metrics.find {
+                    it.sensorId == metric.sensorId && it.quantity == metric.quantity && it.unit == metric.unit
+                }?.let { saved to it.value }
+            }.takeLast(20)
+    }
+    val unit = if (metric.quantity == "temperature" && metric.unit == "C") "°C" else metric.unit
+    val name = metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val measurementTimes = samples.all { it.first.record.measuredAtMs != null }
+    val timeLabel = if (measurementTimes) "Measurement time" else "Time saved on phone"
+    val points = samples.map { (saved, value) ->
+        (if (measurementTimes) requireNotNull(saved.record.measuredAtMs) else saved.savedAtMs) to value
+    }.sortedBy { it.first }
+    val min = points.minOfOrNull { it.second } ?: return
+    val max = points.maxOf { it.second }
+    val firstTime = points.first().first
+    val duration = (points.last().first - firstTime).coerceAtLeast(2000)
+    // Leave space for a flat line and avoid implying a large change for tiny variations.
+    val padding = ((max - min) * 0.15).coerceAtLeast(0.2)
+    val approximateStep = ((max - min) + 2 * padding) / 4
+    val magnitude = 10.0.pow(floor(log10(approximateStep)))
+    val step = listOf(1, 2, 5, 10).first { it * magnitude >= approximateStep } * magnitude
+    val low = floor((min - padding) / step) * step
+    val high = ceil((max + padding) / step) * step
+    val tickCount = ((high - low) / step).roundToInt().coerceAtLeast(1)
+    val decimals = (-floor(log10(step))).toInt().coerceIn(0, 4)
+    val chartColor = if (metric.quantity == "temperature") Color(0xff9A5300) else MaterialTheme.colorScheme.primary
+    val grid = MaterialTheme.colorScheme.outline
+    val axis = MaterialTheme.colorScheme.onSurfaceVariant
+    val measurer = rememberTextMeasurer()
+    val formatter = remember(duration) {
+        SimpleDateFormat(if (duration < 86_400_000) "HH:mm:ss" else "dd MMM HH:mm", Locale.getDefault())
+    }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("$name ($unit)", style = MaterialTheme.typography.titleMedium)
+            Text("${record.id.nodeId} · ${points.size} readings", style = MaterialTheme.typography.bodySmall)
+            Canvas(Modifier.fillMaxWidth().height(145.dp).semantics {
+                contentDescription = "$name, $timeLabel, ${points.size} readings, minimum $min and maximum $max $unit"
+            }) {
+                val tickStyle = TextStyle(color = axis, fontSize = 10.sp)
+                val values = (0..tickCount).map { index ->
+                    val value = high - step * index
+                    measurer.measure(String.format(Locale.getDefault(), "%.${decimals}f", value), tickStyle)
+                }
+                val times = (0..2).map { index ->
+                    measurer.measure(formatter.format(Date(firstTime + duration * index / 2)), tickStyle)
+                }
+                val left = maxOf(values.maxOf { it.size.width } + 6.dp.toPx(), times.first().size.width / 2f)
+                val right = size.width - maxOf(4.dp.toPx(), times.last().size.width / 2f)
+                val top = 9.dp.toPx()
+                val bottom = size.height - times.first().size.height - 6.dp.toPx()
+                if (right <= left || bottom <= top) return@Canvas
+                values.forEachIndexed { index, label ->
+                    val y = top + (bottom - top) * index / tickCount
+                    drawLine(grid, Offset(left, y), Offset(right, y), 1.dp.toPx())
+                    drawText(label, topLeft = Offset(left - label.size.width - 4.dp.toPx(), (y - label.size.height / 2f).coerceAtLeast(0f)))
+                }
+                times.forEachIndexed { index, label ->
+                    val x = left + (right - left) * index / 2
+                    drawLine(grid, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
+                    drawText(label, topLeft = Offset(x - label.size.width / 2f, bottom + 4.dp.toPx()))
+                }
+                val path = Path()
+                points.forEachIndexed { index, (time, value) ->
+                    val x = left + ((time - firstTime).toDouble() / duration * (right - left)).toFloat()
+                    val y = bottom - ((value - low) / (high - low) * (bottom - top)).toFloat()
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    drawCircle(chartColor, radius = 2.dp.toPx(), center = Offset(x, y))
+                }
+                drawPath(path, chartColor, style = Stroke(width = 2.dp.toPx()))
+            }
+            Text(timeLabel, style = MaterialTheme.typography.labelSmall, color = axis)
         }
-        drawPath(path, color, style = Stroke(width = 3.dp.toPx()))
     }
 }

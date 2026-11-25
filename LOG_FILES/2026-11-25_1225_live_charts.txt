@@ -1,0 +1,7 @@
+25 November 2026, 12:25 IST
+
+- SEM 0.7.1 adds a grid, time ticks, metric values and units, and renders even one saved sample. Each chart uses measurement time when available for its whole series, otherwise the explicitly labeled phone save time. The dashboard labels the save time of the live or last saved reading.
+- DHT22 firmware interval changed from 3000 to 2000 ms to follow the sensor's two-second minimum. Flashed and verified the application through the built-in USB debugger. The existing SD log continued at sequence 200+ across the firmware update.
+- USB serial observed four consecutive readback intervals of 2.02, 2.18, 2.02 and 2.02 seconds. Mac BLE validation received real sequence 204 at 26.2 °C and 63.4% RH and replayed the identical SD record with a matching history end.
+- Android unit tests, lint and optimized APK build passed. Installed SEM 0.7.1 on the Redmi Note 14 Pro+ over the existing installation.
+- Inspected both chart cards on the Redmi using the saved hardware records. Refined the value ticks to land on equal, readable increments and rebuilt.

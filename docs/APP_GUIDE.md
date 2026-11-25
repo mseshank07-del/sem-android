@@ -4,7 +4,7 @@ The APK is the installer for this Android app. A debug APK is already a working 
 
 ## Dashboard
 
-The dashboard shows temperature and humidity, trends, connection status and the count saved on this phone. Pick a node to view its readings. When disconnected, the dashboard can show the last saved reading.
+The dashboard shows temperature and humidity, trends, connection status and the count saved on this phone. Pick a node to view its readings. The charts use measurement time when each sample includes it, and otherwise show the time the readings were saved on the phone. Recovered records may have phone save times close together. When disconnected, the dashboard can show the last saved reading.
 
 ## Devices
 
@@ -25,4 +25,4 @@ Do not uninstall or clear app storage if you want to keep records. Installing an
 - Request recovery asks the connected node for fresh SD log summaries and retries missing records.
 - Events and counters cover the current app session; stored readings persist separately.
 
-The current firmware samples about every three seconds. Transfer and display take additional time, and end-to-end latency has not been benchmarked. Firmware must match [DATA_PROTOCOL.md](DATA_PROTOCOL.md).
+The DHT22 firmware takes a fresh reading about every two seconds. Transfer and display take additional time, and end-to-end latency has not been benchmarked. Firmware must match [DATA_PROTOCOL.md](DATA_PROTOCOL.md).
