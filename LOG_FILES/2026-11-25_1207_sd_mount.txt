@@ -1,0 +1,7 @@
+25 November 2026, 12:07 IST
+
+- Confirmed wiring: VCC 3.3 V, GND common, CS 10, MOSI 11, SCK 12, MISO 13.
+- Uploaded the initial hardware-specific build to app0 at 0x10000; esptool verified the write hash. Serial reported "SD ready, records 0" after mounting and opening the log.
+- The firmware rebooted with a loopTask stack canary exception. Disassembly and the Arduino-generated source showed unintended setup() and loop() calls inserted inside loop().
+- Moved firmware to SemSdNode.cpp, leaving only a sketch marker in SemSdNode.ino, then rebuilt for the same confirmed pins.
+- Automatic reset and no-reset upload attempts did not synchronize with the ESP32. Manual BOOT/EN entry is needed to upload the corrected build. Real sensor readback, BLE transfer and Redmi dashboard remain unverified.
