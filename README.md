@@ -1,6 +1,6 @@
 # SEM Android
 
-Version **0.6.0** — Android app prepared for ESP32/SD hardware integration.
+Version **0.7.0** — Bluetooth monitoring and microSD history for the SEM sensor node.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:
 
@@ -14,19 +14,18 @@ SEM is a new native Kotlin/Compose app, independent of the existing website. Its
 - Bounded, checksummed message reassembly, timeout/corruption rejection and source-provenance safeguards.
 - Local SQLite storage, old-database migration, duplicate/conflict handling and restored history.
 - Missing-record requests using actual persisted gaps, acknowledgements after persistence, bounded retries and history/live separation.
-- Paginated history, source/node filtering, streamed CSV export through Android's document picker.
-- Session diagnostics and a two-node simulator with duplicate, invalid-message, corrupted-frame and missing-record checks.
-- Light/dark theme, accessible text/touch controls and an SEM launcher icon.
+- Paginated SD history, node filtering and CSV export through Android's document picker.
+- Session diagnostics for connections, rejected frames, duplicates and history recovery.
+- Light theme, accessible text/touch controls and an SEM launcher icon.
 
 ## Verification and scope
 
-The app is developed and tested using simulation/emulator checks while ESP32/microSD hardware is unavailable. Native radio callbacks, SD-readback claims, actual clock accuracy, throughput and end-to-end latency require later hardware acceptance. The physical-phone installation of this version is intentionally deferred until development review.
+The ESP32-S3 and Redmi Note 14 Pro+ completed a physical SD readback, Bluetooth and reconnect test. Timing, clock accuracy and sustained throughput still need separate measurement.
 
 - Minimum Android: 8.0/API 26; target/compile SDK: 36.
-- Automated Android tests currently run on Android 17/API 37. This release has not been runtime-tested on Android 8–16.
 - One active BLE peripheral at a time; stored records support multiple nodes and logs. A gateway can relay records for several nodes through that connection.
 - Live reception requires SEM to remain foreground. Leaving the app releases the connection; reconnect and recover available SD history later.
-- Generated records always remain labelled SIMULATION. SD status on hardware records is a device report, not independent physical proof.
+- History and export include hardware records. Older simulation records remain isolated in local storage. SD confirmation is reported by the sensor node.
 - No internet/server/cloud account or ML is required. CRC detects accidental corruption and provides no authentication/encryption guarantee.
 
 ## Build

@@ -1,0 +1,7 @@
+25 November 2026, 12:18 IST
+
+- Removed simulator wiring and mode switching from SemViewModel and removed Demo controls from Dashboard, Devices and Status.
+- History labels the phone's hardware records as SD card readings and suggests SEM-SD-readings.csv on export. Existing data was preserved.
+- Raised the APK version to 0.7.0 and updated the Android screen test and guide. Unit tests, lint, optimized preview build and Android test APK compilation passed. Instrumentation was not rerun on the Redmi.
+- Installed the preview APK on the Redmi without clearing data. Verified a cold launch into the hardware dashboard and 107 saved records, showing 26.0 °C and 63.1% RH as the last saved readings. A new Bluetooth session was not verified after installation.
+- ESP32 firmware was unchanged. The previously verified path saves and reads back the physical SD record before sending it. The sample interval is about three seconds, and end-to-end latency remains unmeasured.

@@ -282,3 +282,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Confirmed SEM connected on the Redmi Note 14 Pro+ and saved 23 distinct SD-confirmed hardware records, including the backlog.
 - Details: LOG_FILES/2026-11-25_1210_sd_ble_verification.txt.
 
+25 November 2026, 12:18 IST — SEM 0.7.0 hardware workspace
+- Removed Demo mode, source switching and generator controls from the phone app.
+- Added SD card readings and CSV export labels. Installed the optimized APK on the Redmi and verified it restored 107 hardware records.
+- Details: LOG_FILES/2026-11-25_1218_hardware_only_apk.txt.
+
