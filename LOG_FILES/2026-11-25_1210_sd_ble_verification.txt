@@ -5,4 +5,5 @@
 - The physical card reported ready. USB serial showed SD readback on sequences 4, 5, and 6. Sequence 4 measured 26.30 C and 62.10% RH.
 - The Mac subscribed to BLE, sent a framed HELLO, and received an SD-ready and sensor-ok summary. The client checked CRC32 on incoming messages. Live sequence 4 reported sd-confirmed. After ACK, requesting only sequence 4 returned the same record and a matching HISTORY_END.
 - On the Redmi Note 14 Pro+, SEM showed "Connected · Ready for SD-confirmed records." A read-only snapshot of the app database contained 23 distinct hardware records, sequences 1 through 23, marked SD_CONFIRMED. The snapshot included the backlog and continued logging. Sequence 23 measured 26.20 C and 62.10% RH.
-- A controlled second reconnect, latency measurement, and sensor calibration are separate checks.
+- After SEM returned to Demo following a visit to Android settings, the phone connected again. The next database snapshot held 37 distinct SD-confirmed records, sequences 1 through 37. Dashboard then displayed 38 stored records, 26.2 °C, 62.3% relative humidity, and both trends in Bluetooth mode.
+- The current dashboard still shows a "Start live demo" button in Bluetooth mode. Latency and sensor calibration have not been measured.
