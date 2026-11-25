@@ -1,0 +1,8 @@
+25 November 2026, 12:10 IST
+
+- Serial upload did not synchronize while the ESP32 was rebooting. OpenOCD reached the exact board via its built-in USB JTAG connection.
+- Used OpenOCD program_esp at 0x10000 with verification, reset, and no_clock_boost after the clock configuration attempt failed. The corrected application flashed and verified.
+- The physical card reported ready. USB serial showed SD readback on sequences 4, 5, and 6. Sequence 4 measured 26.30 C and 62.10% RH.
+- The Mac subscribed to BLE, sent a framed HELLO, and received an SD-ready and sensor-ok summary. The client checked CRC32 on incoming messages. Live sequence 4 reported sd-confirmed. After ACK, requesting only sequence 4 returned the same record and a matching HISTORY_END.
+- On the Redmi Note 14 Pro+, SEM showed "Connected · Ready for SD-confirmed records." A read-only snapshot of the app database contained 23 distinct hardware records, sequences 1 through 23, marked SD_CONFIRMED. The snapshot included the backlog and continued logging. Sequence 23 measured 26.20 C and 62.10% RH.
+- A controlled second reconnect, latency measurement, and sensor calibration are separate checks.

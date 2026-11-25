@@ -276,3 +276,9 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - The corrected upload could not enter the ESP32 bootloader via automatic reset. Live readback and Redmi recovery are still pending.
 - Details: LOG_FILES/2026-11-25_1207_sd_mount.txt.
 
+25 November 2026, 12:10 IST — Verified physical SD readback over Bluetooth
+- Uploaded and verified the corrected firmware via the ESP32's built-in USB debugger.
+- Verified a real temperature and humidity record was saved, read back from microSD, and received over BLE. A request for that sequence returned an identical history record.
+- Confirmed SEM connected on the Redmi Note 14 Pro+ and saved 23 distinct SD-confirmed hardware records, including the backlog.
+- Details: LOG_FILES/2026-11-25_1210_sd_ble_verification.txt.
+
