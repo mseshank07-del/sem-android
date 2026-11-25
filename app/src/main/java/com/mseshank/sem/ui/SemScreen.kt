@@ -69,6 +69,7 @@ import kotlin.math.roundToInt
 fun SemScreen(model: SemSession) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var historyMetric by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     var pendingAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationPromptShown by rememberSaveable { mutableStateOf(false) }
@@ -93,6 +94,7 @@ fun SemScreen(model: SemSession) {
     fun scan() = permission.launch(BleTransport.permissions())
     fun selectTab(index: Int) {
         tab = index
+        if (index != 2) historyMetric = null
         if (index == 0 && state.page != 0) model.nextPage(-state.page)
     }
     BackHandler(enabled = tab != 0) { selectTab(0) }
@@ -107,7 +109,7 @@ fun SemScreen(model: SemSession) {
             Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 val pageModifier = Modifier.fillMaxWidth().weight(1f)
                 if (tab == 2) {
-                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier, export = {
+                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier, metricFilter = historyMetric, export = {
                         export.launch("SEM-SD-readings.csv")
                     }, onExportExcel = { exportExcel.launch("SEM-SD-readings.xlsx") })
                 } else {
@@ -117,7 +119,7 @@ fun SemScreen(model: SemSession) {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         when (tab) {
-                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab)
+                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab) { metric -> historyMetric = metric; selectTab(2) }
                             1 -> DevicesPage(
                                 state, pendingAddress == null, ::scan, model::disconnect,
                                 openSettings = { action ->
@@ -191,7 +193,7 @@ private fun Metric.display(): String {
 private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value))
 
 @Composable
-private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit) {
+private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit, onMetricHistory: (String) -> Unit) {
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
     val temperature = reading?.metric("temperature")
@@ -220,9 +222,9 @@ private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     PaperPanel(Modifier.fillMaxWidth()) {
-        DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onTab(2) }
+        DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onMetricHistory("humidity") }
         HorizontalDivider(color = Border)
-        DashboardRow("Temperature history", "View readings") { onTab(2) }
+        DashboardRow("Temperature history", reading?.metric("temperature")?.display() ?: "View readings") { onMetricHistory("temperature") }
         HorizontalDivider(color = Border)
         DashboardRow("Devices", "${state.nodes.size} saved") { onTab(1) }
     }
@@ -346,14 +348,14 @@ private fun DevicesPage(
 }
 
 @Composable
-private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, export: () -> Unit, onExportExcel: () -> Unit) {
+private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, metricFilter: String?, export: () -> Unit, onExportExcel: () -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.page, state.selectedNode) { listState.scrollToItem(0) }
     LazyColumn(modifier, state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PageHeading("History", "${state.savedCount} readings copied from the sensor’s SD card")
+                    PageHeading("History", if (metricFilter == null) "${state.savedCount} readings copied from the sensor’s SD card" else "${metricFilter.replaceFirstChar { it.uppercase() }} readings copied from the sensor’s SD card")
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NodeSelector(state, onNode)
@@ -368,7 +370,7 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
             }
         }
         items(state.recent, key = { "${it.record.id.nodeId.length}:${it.record.id.nodeId}${it.record.id.logId}:${it.record.id.sequence}" }) { saved ->
-            HistoryRow(saved)
+            HistoryRow(saved, metricFilter)
         }
         if (state.recent.isEmpty()) item("empty") {
             Text(if (state.loading) "Loading saved readings…" else "No readings saved yet.", Modifier.fillMaxWidth().clip(PanelShape).background(Grouped).padding(16.dp), color = Muted)
@@ -386,7 +388,7 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
 }
 
 @Composable
-private fun HistoryRow(saved: SavedReading) {
+private fun HistoryRow(saved: SavedReading, metricFilter: String? = null) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val record = saved.record
     Surface(color = Grouped, contentColor = Ink, modifier = Modifier.fillMaxWidth(), onClick = { expanded = !expanded }) {
@@ -397,13 +399,13 @@ private fun HistoryRow(saved: SavedReading) {
                     Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(saved.savedAtMs)), style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(saved.metric("temperature")?.display() ?: "—", style = MaterialTheme.typography.bodyMedium)
-                    Text(saved.metric("humidity")?.display() ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (metricFilter == null || metricFilter == "temperature") Text(saved.metric("temperature")?.display() ?: "—", style = MaterialTheme.typography.bodyMedium)
+                    if (metricFilter == null || metricFilter == "humidity") Text(saved.metric("humidity")?.display() ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (expanded) {
                 Text(record.id.nodeId, style = MaterialTheme.typography.bodySmall, color = Muted)
-                record.metrics.forEach { Text("${it.quantity.replace('_', ' ')} · ${it.display()}", style = MaterialTheme.typography.bodySmall) }
+                record.metrics.filter { metricFilter == null || it.quantity.equals(metricFilter, true) }.forEach { Text("${it.quantity.replace('_', ' ')} · ${it.display()}", style = MaterialTheme.typography.bodySmall) }
                 val measuredAt = record.measuredAtMs?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
                 Text(if (measuredAt == null) "Measurement time unavailable" else "Measured $measuredAt", style = MaterialTheme.typography.bodySmall, color = Muted)
             }

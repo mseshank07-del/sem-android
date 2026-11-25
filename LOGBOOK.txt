@@ -318,3 +318,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Released as SEM 0.9.1. Build, unit tests, and lint passed.
 - Details: LOG_FILES/2026-11-25_1645_history_back_fix.txt.
 
+25 November 2026, 17:00 IST — Metric-specific dashboard history
+- Dashboard metric actions now filter their history view to only the selected metric; the normal History tab is unchanged.
+- Released as SEM 0.9.2. Build, unit tests, and lint passed.
+- Details: LOG_FILES/2026-11-25_1700_metric_history_filter.txt.
+
