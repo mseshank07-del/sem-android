@@ -1,0 +1,6 @@
+25 November 2026, 15:53 IST
+
+- Adopted Plain 1C and its matching four-screen flow from the supplied design archive. Native Android controls use a white background, grouped light-gray panels, one blue accent and text-only bottom navigation.
+- Dashboard switches between temperature and humidity and offers a labeled chart on demand. Devices retains scan, connection, permissions and disconnect. History uses compact selectable reading rows, filtering, CSV export and pagination. Status groups receiver counters, recovery and events.
+- No data-store migration, Bluetooth protocol, collection service or ESP32 firmware changes were needed.
+- Built SEM 0.8.0 preview. Unit tests, Android lint and all 9 emulator instrumentation tests passed. Reviewed the Dashboard, Devices, History and Status with temporary test records and verified the expanded time axis. Restored the emulator database afterward and installed the optimized APK there. The Redmi was not available for installation or live radio retesting.

@@ -6,26 +6,39 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,158 +82,306 @@ fun SemScreen(model: SemSession) {
         if (BleTransport.permissions().all { granted[it] == true }) model.scan() else model.permissionDenied()
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> uri?.let(model::export) }
-    val colors = lightColorScheme(
-        primary = Color(0xff176B87),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xffE3F1F4),
-        onPrimaryContainer = Color(0xff123B49),
-        secondary = Color(0xff2E7D52),
-        background = Color(0xffF5F7F9),
-        surface = Color.White,
-        surfaceVariant = Color(0xffEEF3F6),
-        outline = Color(0xffD9E1E7),
-        onBackground = Color(0xff1F2933),
-        onSurface = Color(0xff1F2933),
-        onSurfaceVariant = Color(0xff637381),
-    )
+    fun scan() = permission.launch(BleTransport.permissions())
+    fun selectTab(index: Int) {
+        tab = index
+        if (index == 0 && state.page != 0) model.nextPage(-state.page)
+    }
     MaterialTheme(
-        colorScheme = colors,
-        shapes = Shapes(
-            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
-            small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-            medium = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-            large = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-        ),
-        typography = Typography(
-            titleLarge = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-            titleMedium = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-            headlineSmall = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+        colorScheme = lightColorScheme(
+            primary = Blue, onPrimary = Paper,
+            background = Paper, surface = Paper, onSurface = Ink, onSurfaceVariant = Muted,
+            outline = Border, surfaceVariant = Grouped,
         ),
     ) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xffF4F7FA)) {
-            Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().background(Color(0xff17324D), MaterialTheme.shapes.medium).padding(horizontal = 16.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("SEM", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        Text("Smart Energy Monitor", style = MaterialTheme.typography.labelSmall, color = Color(0xffB8E8E4))
-                    }
-                    Surface(color = Color(0xffF4B942), shape = MaterialTheme.shapes.small) {
-                        Text("SEM ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = Color(0xff243447), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                    }
-                }
-                TabRow(selectedTabIndex = tab, containerColor = Color(0xff17324D), contentColor = Color.White) {
-                    listOf("Dashboard", "Devices", "History", "Status").forEachIndexed { index, title ->
-                        Tab(selected = tab == index, onClick = {
-                            tab = index
-                            if (index == 0 && state.page != 0) model.nextPage(-state.page)
-                        }, text = { Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1) })
-                    }
-                }
+        Surface(Modifier.fillMaxSize(), color = Paper) {
+            Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+                val pageModifier = Modifier.fillMaxWidth().weight(1f)
                 if (tab == 2) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        item("history-controls") {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text("SD card readings", style = MaterialTheme.typography.titleLarge)
-                                Text("Copies received from the sensor’s microSD card and saved on this phone.")
-                                NodeSelector(state, model::selectNode)
-                                Text("${state.savedCount} records · page ${state.page + 1} · newest phone saves first")
-                                OutlinedButton(onClick = { export.launch("SEM-SD-readings.csv") }, enabled = state.savedCount > 0) { Text("Export CSV") }
-                                Text(state.message)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { model.nextPage(-1) }, enabled = state.page > 0 && !state.loading) { Text("Previous") }
-                                    OutlinedButton(onClick = { model.nextPage(1) }, enabled = (state.page + 1) * 50 < state.savedCount && !state.loading) { Text("Next") }
-                                }
-                            }
-                        }
-                        items(state.recent) { saved -> ReadingCard(saved) }
-                        if (state.recent.isEmpty()) item { Text("No records on this page.") }
+                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier) {
+                        export.launch("SEM-SD-readings.csv")
                     }
                 } else {
                     val scroll = key(tab) { rememberScrollState() }
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(
+                        pageModifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         when (tab) {
-                            0 -> {
-                                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xff17324D)), shape = MaterialTheme.shapes.large) {
-                                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text("Sensor readings", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                                        Text("Saved on the sensor’s microSD card before arriving by Bluetooth.", color = Color(0xffD6E6EF))
-                                        Button(
-                                            onClick = { tab = if (state.ble.ready) 2 else 1 },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xff087F8C), contentColor = Color.White),
-                                        ) { Text(if (state.ble.ready) "View SD history" else "Manage devices") }
+                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab)
+                            1 -> DevicesPage(
+                                state, pendingAddress == null, ::scan, model::disconnect,
+                                openSettings = { action ->
+                                    val intent = Intent(action)
+                                    if (action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                                        intent.data = android.net.Uri.parse("package:${context.packageName}")
                                     }
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    DashboardMetric("LATEST TEMPERATURE", (state.liveLatest ?: state.latest)?.record?.metrics?.firstOrNull { it.quantity.contains("temperature", true) }?.let { String.format(Locale.getDefault(), "%.1f °C", it.value) } ?: "—", Color(0xfffff0d5), Color(0xffC66A00), Modifier.weight(1f))
-                                    DashboardMetric("RELATIVE HUMIDITY", (state.liveLatest ?: state.latest)?.record?.metrics?.firstOrNull { it.quantity.contains("humidity", true) }?.let { String.format(Locale.getDefault(), "%.1f %%", it.value) } ?: "—", Color(0xffdff7f4), Color(0xff087F8C), Modifier.weight(1f))
-                                }
-                                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Bluetooth status", style = MaterialTheme.typography.titleMedium)
-                                        Text("${state.ble.phase} · ${state.ble.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        (state.liveLatest ?: state.latest)?.let { reading ->
-                                            val label = if (state.liveLatest != null) "Latest live reading saved" else "Showing last saved reading"
-                                            Text("$label · ${DateFormat.getTimeInstance().format(Date(reading.savedAtMs))}", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Text("${state.savedCount} records stored on this phone", style = MaterialTheme.typography.titleSmall)
-                                        if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xff20A39E))
-                                    }
-                                }
-                                NodeSelector(state, model::selectNode)
-                                (state.liveLatest ?: state.latest)?.let { saved -> saved.record.metrics.take(4).forEach { metric -> Trend(state, saved, metric) } } ?: Text("No saved readings for this node yet.")
-                                Text(state.recovery, style = MaterialTheme.typography.bodySmall)
-                            }
-                            1 -> {
-                                Text("Bluetooth devices", style = MaterialTheme.typography.titleLarge)
-                                Text("Power the ESP32 nearby and disconnect any other Bluetooth app using it.")
-                                Text("SEM can keep saving while you use other apps. Tap Disconnect to stop.", style = MaterialTheme.typography.bodySmall)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("${state.ble.phase} · ${state.ble.detail}")
-                                    Button(onClick = { permission.launch(BleTransport.permissions()) }, enabled = state.ble.phase != "Scanning") { Text("Scan for SEM nodes") }
-                                    OutlinedButton(onClick = model::disconnect) { Text("Disconnect") }
-                                    OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Phone Bluetooth settings") }
-                                    if (android.os.Build.VERSION.SDK_INT < 31) {
-                                        OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }) { Text("Phone location settings") }
-                                    }
-                                    OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }) { Text("App permission settings") }
-                                    state.ble.devices.forEach { device ->
-                                        OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
-                                            Text(device.name, style = MaterialTheme.typography.titleMedium)
-                                            Text("${device.address} · ${device.rssi} dBm")
-                                            Button(onClick = {
-                                                if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationPromptShown &&
-                                                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                                ) {
-                                                    notificationPromptShown = true
-                                                    pendingAddress = device.address
-                                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                } else startCollection(device.address)
-                                            }, enabled = pendingAddress == null && !state.ble.ready &&
-                                                state.ble.phase !in listOf("Connecting", "Preparing", "Reconnecting")) { Text("Connect ${device.name}") }
-                                        } }
-                                    }
-                                    Text(state.message, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Text("Saved nodes: ${state.nodes.size}", style = MaterialTheme.typography.titleMedium)
-                                state.nodes.forEach { node -> Text(node) }
-                            }
-                            3 -> {
-                                Text("Receiver diagnostics", style = MaterialTheme.typography.titleLarge)
-                                Text("This session · duplicates: ${state.duplicates} · rejected: ${state.rejected}")
-                                Text("Recovered records: ${state.recovered}")
-                                Text(state.message)
-                                Text(state.recovery)
-                                Button(onClick = model::recover) { Text("Request recovery") }
-                                Text("Recent events · current session", style = MaterialTheme.typography.titleMedium)
-                                state.diagnostics.forEach { event -> Text("${DateFormat.getTimeInstance().format(Date(event.atMs))} · ${event.text}", style = MaterialTheme.typography.bodySmall) }
-                            }
+                                    context.startActivity(intent)
+                                },
+                                connect = { address ->
+                                    if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationPromptShown &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPromptShown = true
+                                        pendingAddress = address
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else startCollection(address)
+                                },
+                            )
+                            3 -> StatusPage(state, model::recover)
                         }
-                        Spacer(Modifier.height(16.dp))
                     }
+                }
+                BottomTabs(tab, ::selectTab)
+            }
+        }
+    }
+}
+
+private val Paper = Color.White
+private val Grouped = Color(0xffF2F2F7)
+private val Ink = Color(0xff1C1C1E)
+private val Muted = Color(0xff636368)
+private val Blue = Color(0xff006BD6)
+private val PaleBlue = Color(0xffEAF2FF)
+private val Border = Color(0xffDEDEE5)
+private val Amber = Color(0xffB76A00)
+private val Green = Color(0xff248044)
+private val PanelShape = RoundedCornerShape(12.dp)
+private val PillShape = RoundedCornerShape(50)
+
+@Composable
+private fun PageHeading(title: String, subtitle: String? = null) {
+    Text(title, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp, color = Ink)
+    subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted) }
+}
+
+@Composable
+private fun PaperPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = PanelShape, color = Grouped, contentColor = Ink) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun MainAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Paper),
+    ) { Text(label, fontWeight = FontWeight.SemiBold) }
+}
+
+private fun SavedReading.metric(quantity: String): Metric? =
+    record.metrics.firstOrNull { it.quantity.equals(quantity, ignoreCase = true) }
+
+private fun Metric.display(): String {
+    val displayUnit = if (quantity.equals("temperature", true) && unit == "C") "°C" else unit
+    return String.format(Locale.getDefault(), "%.1f%s", value, displayUnit)
+}
+
+private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value))
+
+@Composable
+private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit) {
+    val reading = state.liveLatest ?: state.latest
+    val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
+    var selectedMetric by rememberSaveable { mutableStateOf("temperature") }
+    var showAxes by rememberSaveable { mutableStateOf(false) }
+    val name = if (selectedMetric == "temperature") "Temperature" else "Humidity"
+    val metric = reading?.metric(selectedMetric)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Dashboard", Modifier.weight(1f), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+            ConnectionBadge(if (state.ble.ready) "Connected" else if (busy) state.ble.phase else "Offline", state.ble.ready)
+        }
+        Text("${reading?.record?.id?.nodeId ?: "SEM"} · v${BuildConfig.VERSION_NAME}", color = Muted, style = MaterialTheme.typography.bodySmall)
+    }
+    PaperPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                listOf("Temperature", "Humidity").forEach { label ->
+                    val selected = label == name
+                    Column(
+                        Modifier.selectable(selected = selected, role = Role.Tab, onClick = {
+                            selectedMetric = label.lowercase(Locale.ROOT)
+                            showAxes = false
+                        }).heightIn(min = 44.dp).width(IntrinsicSize.Max),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(label, color = if (selected) Blue else Muted, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) Blue else Color.Transparent))
+                    }
+                }
+            }
+            Text(metric?.display() ?: "—", fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
+            Text(
+                reading?.let { "Last reading ${timeLabel(it.savedAtMs)}" } ?: "No readings saved yet",
+                style = MaterialTheme.typography.bodySmall, color = Muted,
+            )
+            if (reading != null && metric != null) {
+                val samples = trendSamples(state, reading, metric)
+                if (showAxes) Trend(metric, samples) else Sparkline(samples, name)
+                TextButton(onClick = { showAxes = !showAxes }, modifier = Modifier.align(Alignment.End)) {
+                    Text(if (showAxes) "Hide axes" else "Show axes")
+                }
+            }
+        }
+    }
+    if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    PaperPanel(Modifier.fillMaxWidth()) {
+        DashboardRow("Humidity", reading?.metric("humidity")?.display() ?: "—") {
+            selectedMetric = "humidity"
+            showAxes = false
+        }
+        HorizontalDivider(color = Border)
+        DashboardRow("History", "${state.savedCount} records") { onTab(2) }
+        HorizontalDivider(color = Border)
+        DashboardRow("Devices", "${state.nodes.size} saved") { onTab(1) }
+    }
+    MainAction(if (state.ble.ready) "View SD history" else "Scan for sensor", enabled = !busy) {
+        if (state.ble.ready) onTab(2) else {
+            onTab(1)
+            scan()
+        }
+    }
+    if (state.nodes.size > 1 || state.selectedNode != null) NodeSelector(state, onNode)
+}
+
+@Composable
+private fun DashboardRow(label: String, value: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Grouped, contentColor = Ink, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            if (value.isNotEmpty()) Text(value, color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Text("›", fontSize = 20.sp, color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun ConnectionBadge(label: String, online: Boolean) {
+    Surface(color = Grouped, shape = PillShape) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(if (online) Green else Amber)
+            Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun DevicesPage(
+    state: SemState, canConnect: Boolean, scan: () -> Unit, disconnect: () -> Unit,
+    openSettings: (String) -> Unit, connect: (String) -> Unit,
+) {
+    val busy = state.ble.phase in listOf("Connecting", "Preparing", "Reconnecting")
+    val scanning = state.ble.phase == "Scanning"
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PageHeading("Devices", "Power your ESP32 nearby and close any other Bluetooth app using it.")
+    }
+    Surface(color = Grouped, contentColor = Ink, shape = PanelShape, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Canvas(Modifier.size(88.dp).padding(4.dp)) {
+                val ring = size.minDimension / 2
+                listOf(.34f, .65f, .98f).forEach { drawCircle(Color(0xffB8B8C4), ring * it, style = Stroke(1.dp.toPx())) }
+                drawCircle(if (state.ble.ready) Green else Blue, radius = 5.dp.toPx())
+            }
+            Text(
+                when {
+                    state.ble.ready -> "Sensor connected"
+                    busy || scanning || state.ble.phase in listOf("Bluetooth off", "Permission needed", "Location off") -> state.ble.phase
+                    else -> "No sensor connected"
+                },
+                fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+            )
+            Text(
+                if (state.ble.ready || busy || scanning || state.ble.phase != "Disconnected") state.ble.detail else "Scan takes about 10 seconds",
+                color = Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+            )
+        }
+    }
+    MainAction("Scan for SEM nodes", enabled = !busy && !scanning && !state.ble.ready, onClick = scan)
+    TextButton(onClick = disconnect, enabled = busy || scanning || state.ble.ready, modifier = Modifier.fillMaxWidth()) {
+        Text("Disconnect")
+    }
+    PaperPanel(Modifier.fillMaxWidth()) {
+        DashboardRow("Phone Bluetooth", "") { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
+        HorizontalDivider(color = Border)
+        DashboardRow("App permissions", "") { openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            HorizontalDivider(color = Border)
+            DashboardRow("Phone location", "") { openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) }
+        }
+    }
+    if (state.ble.devices.isNotEmpty()) {
+        SectionLabel("NEARBY SENSORS")
+        PaperPanel(Modifier.fillMaxWidth()) {
+            state.ble.devices.forEachIndexed { index, device ->
+                if (index > 0) HorizontalDivider(color = Border)
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(device.name, fontWeight = FontWeight.SemiBold)
+                        Text("${device.address} · ${device.rssi} dBm", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { connect(device.address) }, enabled = canConnect && !busy && !state.ble.ready) {
+                        Text("Connect", Modifier.semantics { contentDescription = "Connect ${device.name}" })
+                    }
+                }
+            }
+        }
+    }
+    SectionLabel("SAVED NODES · ${state.nodes.size}")
+    PaperPanel(Modifier.fillMaxWidth()) {
+        if (state.nodes.isEmpty()) Text("No saved nodes yet.", Modifier.padding(16.dp), color = Muted)
+        state.nodes.forEachIndexed { index, node ->
+            if (index > 0) HorizontalDivider(color = Border)
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val live = state.ble.ready && state.liveLatest?.record?.id?.nodeId == node
+
+                Text(node, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                ConnectionBadge(if (live) "Live" else "Offline", live)
+            }
+        }
+    }
+    if (state.message.startsWith("Could not") || state.message.startsWith("Allow")) {
+        Text(state.message, style = MaterialTheme.typography.bodySmall, color = Muted)
+    }
+}
+
+@Composable
+private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, export: () -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.page, state.selectedNode) { listState.scrollToItem(0) }
+    LazyColumn(modifier, state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
+        item("controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PageHeading("History", "${state.savedCount} readings copied from the sensor’s SD card")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { NodeSelector(state, onNode) }
+                    Button(onClick = export, enabled = state.savedCount > 0, shape = RoundedCornerShape(10.dp)) { Text("Export CSV") }
+                }
+                if (state.message == "CSV exported" || state.message.startsWith("Export failed")) {
+                    Text(state.message, style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+            }
+        }
+        items(state.recent, key = { "${it.record.id.nodeId.length}:${it.record.id.nodeId}${it.record.id.logId}:${it.record.id.sequence}" }) { saved ->
+            HistoryRow(saved)
+        }
+        if (state.recent.isEmpty()) item("empty") {
+            Text(if (state.loading) "Loading saved readings…" else "No readings saved yet.", Modifier.fillMaxWidth().clip(PanelShape).background(Grouped).padding(16.dp), color = Muted)
+        }
+        item("pagination") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+                if (state.savedCount > 0) Text("SD readback confirmed by the sensor · Page ${state.page + 1}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { onPage(-1) }, enabled = state.page > 0 && !state.loading, modifier = Modifier.weight(1f)) { Text("Previous") }
+                    OutlinedButton(onClick = { onPage(1) }, enabled = (state.page + 1) * 50 < state.savedCount && !state.loading, modifier = Modifier.weight(1f)) { Text("Next") }
                 }
             }
         }
@@ -228,20 +389,84 @@ fun SemScreen(model: SemSession) {
 }
 
 @Composable
-private fun DashboardMetric(label: String, value: String, background: Color, foreground: Color, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = background), shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = foreground)
-            Text(value, style = MaterialTheme.typography.headlineSmall, color = foreground)
+private fun HistoryRow(saved: SavedReading) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val record = saved.record
+    Surface(color = Grouped, contentColor = Ink, modifier = Modifier.fillMaxWidth(), onClick = { expanded = !expanded }) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("#${record.id.sequence}", fontWeight = FontWeight.SemiBold)
+                    Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(saved.savedAtMs)), style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(saved.metric("temperature")?.display() ?: "—", style = MaterialTheme.typography.bodyMedium)
+                    Text(saved.metric("humidity")?.display() ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (expanded) {
+                Text(record.id.nodeId, style = MaterialTheme.typography.bodySmall, color = Muted)
+                record.metrics.forEach { Text("${it.quantity.replace('_', ' ')} · ${it.display()}", style = MaterialTheme.typography.bodySmall) }
+                val measuredAt = record.measuredAtMs?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                Text(if (measuredAt == null) "Measurement time unavailable" else "Measured $measuredAt", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
         }
     }
+    HorizontalDivider(color = Border)
+}
+
+@Composable
+private fun StatusPage(state: SemState, recover: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { PageHeading("Status", "Receiver health for this session") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Duplicates" to state.duplicates, "Rejected" to state.rejected, "Recovered" to state.recovered).forEach { (label, count) ->
+            PaperPanel(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$count", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
+            }
+        }
+    }
+    Surface(color = PaleBlue, contentColor = Ink, shape = PanelShape, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("Missed some readings?", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Text(if (state.ble.ready) state.recovery else "Connect to a sensor, then ask it to resend records from its SD card.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            MainAction("Request recovery", enabled = state.ble.ready, onClick = recover)
+        }
+    }
+    SectionLabel("RECENT EVENTS · THIS SESSION")
+    PaperPanel(Modifier.fillMaxWidth()) {
+        if (state.diagnostics.isEmpty()) Text("No events yet.", Modifier.padding(16.dp), color = Muted)
+        state.diagnostics.forEachIndexed { index, event ->
+            if (index > 0) HorizontalDivider(color = Border)
+            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.padding(top = 6.dp)) { StatusDot(if (event.text.contains("fail", true) || event.text.contains("disconnected", true)) Amber else Green) }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(event.text, style = MaterialTheme.typography.bodyMedium)
+                    Text(DateFormat.getTimeInstance().format(Date(event.atMs)), style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun SectionLabel(label: String) {
+    Text(label, fontSize = 10.sp, letterSpacing = 0.6.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+}
+
+@Composable private fun StatusDot(color: Color) {
+    Box(Modifier.size(7.dp).background(color, CircleShape))
 }
 
 @Composable
 private fun NodeSelector(state: SemState, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) { Text("Node: ${state.selectedNode ?: "All nodes"}") }
+        OutlinedButton(
+            onClick = { expanded = true }, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Border),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Grouped, contentColor = Ink),
+        ) { Text("${state.selectedNode ?: "All nodes"}  ⌄", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("All nodes") }, onClick = { onSelect(null); expanded = false })
             state.nodes.forEach { node -> DropdownMenuItem(text = { Text(node) }, onClick = { onSelect(node); expanded = false }) }
@@ -250,35 +475,49 @@ private fun NodeSelector(state: SemState, onSelect: (String?) -> Unit) {
 }
 
 @Composable
-private fun ReadingCard(saved: SavedReading) {
-    val record = saved.record
-    val cardColor = when {
-        record.metrics.any { it.quantity.contains("temperature", ignoreCase = true) } -> Color(0xfffff3e0)
-        record.metrics.any { it.quantity.contains("humidity", ignoreCase = true) } -> Color(0xffe6f7f5)
-        else -> Color(0xffedf2ff)
-    }
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = cardColor), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Node: ${record.id.nodeId} · Record: ${record.id.sequence}", style = MaterialTheme.typography.titleSmall, color = Color(0xff315A7D))
-            record.metrics.forEach { metric ->
-                val metricColor = when {
-                    metric.quantity.contains("temperature", ignoreCase = true) -> Color(0xffD97706)
-                    metric.quantity.contains("humidity", ignoreCase = true) -> Color(0xff087F8C)
-                    else -> Color(0xff315A7D)
+private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
+    Surface(color = Paper) {
+        Column {
+            HorizontalDivider(color = Border)
+            Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                listOf("Dashboard", "Devices", "History", "Status").forEachIndexed { index, label ->
+                    val active = selected == index
+                    Column(
+                        Modifier.weight(1f).padding(horizontal = 3.dp).clip(RoundedCornerShape(14.dp))
+                            .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) })
+                            .testTag("sem-tab-$index")
+                            .heightIn(min = 48.dp).padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) Blue else Muted, textAlign = TextAlign.Center)
+                    }
                 }
-                Text("${metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }}: ${String.format(Locale.getDefault(), "%.1f", metric.value)} ${metric.unit}", style = MaterialTheme.typography.headlineSmall, color = metricColor)
             }
-            Text("SD readback confirmed by the sensor node", style = MaterialTheme.typography.bodySmall)
-            Text("Saved on phone: ${DateFormat.getDateTimeInstance().format(Date(saved.savedAtMs))}", style = MaterialTheme.typography.bodySmall)
-            Text("Measurement time: ${record.measuredAtMs?.let { "${DateFormat.getDateTimeInstance().format(Date(it))} · ${record.timeQuality.wireName}" } ?: "unknown"}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun Trend(state: SemState, latest: SavedReading, metric: Metric) {
+private fun Sparkline(samples: List<Pair<SavedReading, Double>>, name: String) {
+    if (samples.isEmpty()) return
+    val lo = samples.minOf { it.second }
+    val hi = samples.maxOf { it.second }
+    Canvas(Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = "$name trend, ${samples.size} readings" }) {
+        val inset = 4.dp.toPx()
+        val span = (hi - lo).coerceAtLeast(.1)
+        val points = samples.mapIndexed { index, (_, value) ->
+            Offset(inset + (size.width - 2 * inset) * index / (samples.size - 1).coerceAtLeast(1),
+                size.height - inset - ((value - lo) / span * (size.height - 2 * inset)).toFloat())
+        }
+        points.zipWithNext().forEach { (a, b) -> drawLine(Blue, a, b, 1.8.dp.toPx()) }
+        drawCircle(Blue, 2.5.dp.toPx(), points.last())
+    }
+}
+
+@Composable
+private fun trendSamples(state: SemState, latest: SavedReading, metric: Metric): List<Pair<SavedReading, Double>> {
     val record = latest.record
-    val samples = remember(state.recent, latest, metric.sensorId, metric.quantity, metric.unit) {
+    return remember(state.recent, latest, metric.sensorId, metric.quantity, metric.unit) {
         (state.recent + latest)
             .filter { it.record.id.nodeId == record.id.nodeId && it.record.id.logId == record.id.logId }
             .distinctBy { it.record.id }
@@ -289,6 +528,10 @@ private fun Trend(state: SemState, latest: SavedReading, metric: Metric) {
                 }?.let { saved to it.value }
             }.takeLast(20)
     }
+}
+
+@Composable
+private fun Trend(metric: Metric, samples: List<Pair<SavedReading, Double>>) {
     val unit = if (metric.quantity == "temperature" && metric.unit == "C") "°C" else metric.unit
     val name = metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }
     val measurementTimes = samples.all { it.first.record.measuredAtMs != null }
@@ -309,17 +552,15 @@ private fun Trend(state: SemState, latest: SavedReading, metric: Metric) {
     val high = ceil((max + padding) / step) * step
     val tickCount = ((high - low) / step).roundToInt().coerceAtLeast(1)
     val decimals = (-floor(log10(step))).toInt().coerceIn(0, 4)
-    val chartColor = if (metric.quantity == "temperature") Color(0xff9A5300) else MaterialTheme.colorScheme.primary
+    val chartColor = Blue
     val grid = MaterialTheme.colorScheme.outline
     val axis = MaterialTheme.colorScheme.onSurfaceVariant
     val measurer = rememberTextMeasurer()
     val formatter = remember(duration) {
         SimpleDateFormat(if (duration < 86_400_000) "HH:mm:ss" else "dd MMM HH:mm", Locale.getDefault())
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("$name ($unit)", style = MaterialTheme.typography.titleMedium)
-            Text("${record.id.nodeId} · ${points.size} readings", style = MaterialTheme.typography.bodySmall)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("$name ($unit)", style = MaterialTheme.typography.labelMedium)
             Canvas(Modifier.fillMaxWidth().height(145.dp).semantics {
                 contentDescription = "$name, $timeLabel, ${points.size} readings, minimum $min and maximum $max $unit"
             }) {
@@ -356,6 +597,5 @@ private fun Trend(state: SemState, latest: SavedReading, metric: Metric) {
                 drawPath(path, chartColor, style = Stroke(width = 2.dp.toPx()))
             }
             Text(timeLabel, style = MaterialTheme.typography.labelSmall, color = axis)
-        }
     }
 }

@@ -296,3 +296,7 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Installed SEM 0.7.2 on the Redmi. Verified it saved a live reading while the phone was on Home and returned to Dashboard with the same Bluetooth connection.
 - Details: LOG_FILES/2026-11-25_1238_background_bluetooth.txt.
 
+25 November 2026, 15:53 IST — Plain 1C Android interface
+- Applied Plain 1C and its four-screen flow to SEM 0.8.0.
+- Details: LOG_FILES/2026-11-25_1553_plain_1c_ui.txt.
+

@@ -4,7 +4,7 @@ The APK is the installer for this Android app. A debug APK is already a working 
 
 ## Dashboard
 
-The dashboard shows temperature and humidity, trends, connection status and the count saved on this phone. Pick a node to view its readings. The charts use measurement time when each sample includes it, and otherwise show the time the readings were saved on the phone. Recovered records may have phone save times close together. When disconnected, the dashboard can show the last saved reading.
+Use the **Temperature** and **Humidity** tabs on the dashboard to switch the main reading and its trend. Tap **Show axes** for the chart grid and units. The chart uses measurement time when every displayed sample includes it, and otherwise shows the time each reading was saved on the phone. Recovered records may have phone save times close together. While offline, the dashboard can display the last saved reading with its time.
 
 ## Devices
 

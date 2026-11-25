@@ -1,6 +1,6 @@
 # SEM Android
 
-Version **0.7.2** — Bluetooth monitoring and microSD history for the SEM sensor node.
+Version **0.8.0** — Bluetooth monitoring and microSD history with the Plain 1C interface.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:
 
