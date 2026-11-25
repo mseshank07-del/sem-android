@@ -1,0 +1,5 @@
+25 November 2026, 16:09 IST
+
+- Installed the tracked SEM-Android-0.8.0.apk as an in-place upgrade on the Redmi Note 14 Pro+.
+- Verified package version 0.8.0 (version code 8) and launched the Plain 1C dashboard. The offline dashboard displayed the last saved reading at 26.6 °C and a trend with 20 saved readings.
+- The installation check covered startup and displaying existing readings. A live Bluetooth reconnect was not part of this check.
