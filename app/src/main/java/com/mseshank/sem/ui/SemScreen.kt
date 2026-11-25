@@ -19,6 +19,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,6 +88,7 @@ fun SemScreen(model: SemSession) {
         if (BleTransport.permissions().all { granted[it] == true }) model.scan() else model.permissionDenied()
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> uri?.let(model::export) }
+    val exportExcel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri -> uri?.let(model::exportExcel) }
     fun scan() = permission.launch(BleTransport.permissions())
     fun selectTab(index: Int) {
         tab = index
@@ -98,9 +105,9 @@ fun SemScreen(model: SemSession) {
             Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 val pageModifier = Modifier.fillMaxWidth().weight(1f)
                 if (tab == 2) {
-                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier) {
+                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier, export = {
                         export.launch("SEM-SD-readings.csv")
-                    }
+                    }, onExportExcel = { exportExcel.launch("SEM-SD-readings.xlsx") })
                 } else {
                     val scroll = key(tab) { rememberScrollState() }
                     Column(
@@ -185,10 +192,8 @@ private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateForm
 private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit) {
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
-    var selectedMetric by rememberSaveable { mutableStateOf("temperature") }
-    var showAxes by rememberSaveable { mutableStateOf(false) }
-    val name = if (selectedMetric == "temperature") "Temperature" else "Humidity"
-    val metric = reading?.metric(selectedMetric)
+    val temperature = reading?.metric("temperature")
+    val humidity = reading?.metric("humidity")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Dashboard", Modifier.weight(1f), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
@@ -198,42 +203,22 @@ private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -
     }
     PaperPanel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                listOf("Temperature", "Humidity").forEach { label ->
-                    val selected = label == name
-                    Column(
-                        Modifier.selectable(selected = selected, role = Role.Tab, onClick = {
-                            selectedMetric = label.lowercase(Locale.ROOT)
-                            showAxes = false
-                        }).heightIn(min = 44.dp).width(IntrinsicSize.Max),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(label, color = if (selected) Blue else Muted, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) Blue else Color.Transparent))
-                    }
-                }
-            }
-            Text(metric?.display() ?: "—", fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
+            Text(temperature?.display() ?: "—", fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
+            Text("Temperature", color = Blue, fontWeight = FontWeight.SemiBold)
             Text(
                 reading?.let { "Last reading ${timeLabel(it.savedAtMs)}" } ?: "No readings saved yet",
                 style = MaterialTheme.typography.bodySmall, color = Muted,
             )
-            if (reading != null && metric != null) {
-                val samples = trendSamples(state, reading, metric)
-                if (showAxes) Trend(metric, samples) else Sparkline(samples, name)
-                TextButton(onClick = { showAxes = !showAxes }, modifier = Modifier.align(Alignment.End)) {
-                    Text(if (showAxes) "Hide axes" else "Show axes")
-                }
-            }
+            if (reading != null && temperature != null) Trend(temperature, trendSamples(state, reading, temperature))
+            HorizontalDivider(color = Border)
+            Text(humidity?.display() ?: "—", fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+            Text("Humidity", color = Blue, fontWeight = FontWeight.SemiBold)
+            if (reading != null && humidity != null) Trend(humidity, trendSamples(state, reading, humidity))
         }
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     PaperPanel(Modifier.fillMaxWidth()) {
-        DashboardRow("Humidity", reading?.metric("humidity")?.display() ?: "—") {
-            selectedMetric = "humidity"
-            showAxes = false
-        }
+        DashboardRow("Humidity", reading?.metric("humidity")?.display() ?: "—") { }
         HorizontalDivider(color = Border)
         DashboardRow("History", "${state.savedCount} records") { onTab(2) }
         HorizontalDivider(color = Border)
@@ -284,9 +269,16 @@ private fun DevicesPage(
     }
     Surface(color = Grouped, contentColor = Ink, shape = PanelShape, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val ripple = rememberInfiniteTransition(label = "scan-ripple")
+            val rippleProgress by ripple.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ripple-progress")
             Canvas(Modifier.size(88.dp).padding(4.dp)) {
                 val ring = size.minDimension / 2
-                listOf(.34f, .65f, .98f).forEach { drawCircle(Color(0xffB8B8C4), ring * it, style = Stroke(1.dp.toPx())) }
+                if (scanning) {
+                    listOf(0f, .33f, .66f).forEach { phase ->
+                        val progress = (rippleProgress + phase).let { if (it > 1f) it - 1f else it }
+                        drawCircle(Color(0xffB8B8C4).copy(alpha = (1f - progress) * .9f), ring * (.28f + .72f * progress), style = Stroke(1.5.dp.toPx()))
+                    }
+                } else listOf(.34f, .65f, .98f).forEach { drawCircle(Color(0xffB8B8C4), ring * it, style = Stroke(1.dp.toPx())) }
                 drawCircle(if (state.ble.ready) Green else Blue, radius = 5.dp.toPx())
             }
             Text(
@@ -352,7 +344,7 @@ private fun DevicesPage(
 }
 
 @Composable
-private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, export: () -> Unit) {
+private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, export: () -> Unit, onExportExcel: () -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.page, state.selectedNode) { listState.scrollToItem(0) }
     LazyColumn(modifier, state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
@@ -361,9 +353,12 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PageHeading("History", "${state.savedCount} readings copied from the sensor’s SD card")
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { NodeSelector(state, onNode) }
-                    Button(onClick = export, enabled = state.savedCount > 0, shape = RoundedCornerShape(10.dp)) { Text("Export CSV") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NodeSelector(state, onNode)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = export, enabled = state.savedCount > 0, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) { Text("Export CSV") }
+                        Button(onClick = onExportExcel, enabled = state.savedCount > 0, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) { Text("Export Excel") }
+                    }
                 }
                 if (state.message == "CSV exported" || state.message.startsWith("Export failed")) {
                     Text(state.message, style = MaterialTheme.typography.bodySmall, color = Muted)

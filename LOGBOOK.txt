@@ -308,3 +308,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Upgraded the Redmi Note 14 Pro+ to SEM 0.8.0 and verified the redesigned dashboard displayed the last saved sensor reading.
 - Details: LOG_FILES/2026-11-25_1609_plain_1c_redmi_install.txt.
 
+25 November 2026, 16:25 IST — Dashboard graphs, scan ripple, and Excel export
+- Implemented stacked Temperature/Humidity charts with matching grids and axes, scan-only ripple rings, and Excel export alongside CSV.
+- Released as SEM 0.9.0. Build, unit tests, and lint passed.
+- Details: LOG_FILES/2026-11-25_1625_dashboard_graphs_excel.txt.
+

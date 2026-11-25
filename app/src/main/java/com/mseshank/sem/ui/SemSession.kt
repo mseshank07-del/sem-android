@@ -104,6 +104,18 @@ class SemSession(private val application: Application) {
         }
     }
 
+    fun exportExcel(uri: Uri) {
+        val snapshot = state.value
+        sessionScope.launch {
+            try {
+                val output = application.contentResolver.openOutputStream(uri, "wt") ?: error("No document output")
+                repository.exportXlsx(output, snapshot.selectedNode, RecordOrigin.HARDWARE)
+                mutableState.update { it.copy(message = "Excel exported") }; note("Excel workbook exported for selected node filter")
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { mutableState.update { it.copy(message = "Export failed. Choose a writable document location and retry.") }; note("Excel export failed") }
+        }
+    }
+
     private fun acceptBytes(bytes: ByteArray) {
         assembler.feed(bytes, SystemClock.elapsedRealtime()).forEach { event ->
             when (event) {

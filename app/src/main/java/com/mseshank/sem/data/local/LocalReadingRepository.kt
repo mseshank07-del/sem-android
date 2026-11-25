@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import com.mseshank.sem.protocol.LogSummary
 import com.mseshank.sem.protocol.MissingRanges
 import com.mseshank.sem.protocol.SequenceRange
@@ -92,6 +94,39 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
                 }
             }
         }
+    }
+
+    /** Writes a dependency-free OOXML workbook so the app can export without a large spreadsheet library. */
+    suspend fun exportXlsx(output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin) = withContext(Dispatchers.IO) {
+        val zip = ZipOutputStream(output.buffered())
+        fun entry(name: String, body: String) {
+            zip.putNextEntry(ZipEntry(name)); zip.write(body.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+        }
+        fun esc(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+        fun cell(value: Any?): String {
+            val text = value?.toString() ?: ""
+            return if (value is Number) "<c t=\"n\"><v>$text</v></c>" else "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(text)}</t></is></c>"
+        }
+        entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")
+        entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
+        entry("xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
+        entry("xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Readings\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")
+        val headers = listOf("node_id", "log_id", "sequence", "boot_id", "uptime_ms", "origin", "sd_status", "sensor_time_ms", "time_quality", "phone_saved_ms", "sensor_id", "quantity", "value", "unit")
+        val rows = StringBuilder().append("<row r=\"1\">").append(headers.joinToString("") { cell(it) }).append("</row>")
+        val (where, args) = selection(nodeId, origin)
+        helper.readableDatabase.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid", args).use { cursor ->
+            var row = 2
+            while (cursor.moveToNext()) {
+                val saved = cursor.savedReading(); val r = saved.record
+                saved.record.metrics.forEach { metric ->
+                    val fields = listOf<Any?>(r.id.nodeId, r.id.logId, r.id.sequence, r.bootId, r.uptimeMs, r.origin, r.storageStatus,
+                        r.measuredAtMs, r.timeQuality, saved.savedAtMs, metric.sensorId, metric.quantity, metric.value, metric.unit)
+                    rows.append("<row r=\"$row\">").append(fields.joinToString("") { cell(it) }).append("</row>"); row++
+                }
+            }
+        }
+        entry("xl/worksheets/sheet1.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>$rows</sheetData></worksheet>")
+        zip.finish(); zip.close()
     }
 
     private fun selection(nodeId: String?, origin: RecordOrigin?): Pair<String, Array<String>> {

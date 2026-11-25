@@ -1,0 +1,8 @@
+25 November 2026, 16:25 IST — Dashboard charts, scan animation, and Excel export
+
+- Replaced the single switchable dashboard chart with two stacked charts: Temperature first, then Humidity.
+- Both charts use the same Plain 1C visual system, matching blue line colour, grid, time axis, value axis, units, and measurement-time labels.
+- Added a scan-only ripple animation to Devices. The centre dot remains fixed while expanding rings fade outward. Idle and connected states remain static.
+- Added Export Excel beside Export CSV in History. The workbook is dependency-free OOXML, contains a Readings sheet, and includes all selected-node hardware records and metric fields.
+- Bumped the Android release to SEM 0.9.0.
+- Verification: testDebugUnitTest, lintDebug, and assembleDebug passed.
