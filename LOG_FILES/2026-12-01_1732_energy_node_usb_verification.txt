@@ -13,3 +13,8 @@
 - Relay control is disabled in this build. The meter reported an error with the
   mains isolated, so live measurements and electrical SD record replay remain
   pending on the supervised fixture.
+
+17:40 IST follow-up
+- Independently requested the last legacy SD record (sequence 1318) over BLE.
+  Verified the CRC, record identity, temperature and humidity fields, and
+  matching HISTORY_END. The phone was not connected to ADB for UI testing.
