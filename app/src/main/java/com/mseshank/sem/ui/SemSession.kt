@@ -16,10 +16,13 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 import java.util.Calendar
 
+private fun Double.clean(): String = if (this == toLong().toDouble()) toLong().toString() else toString()
+
 data class Diagnostic(val atMs: Long, val text: String)
 data class RelayStatus(
     val nodeId: String, val applied: Boolean?, val pending: Boolean = false,
     val loadDetected: Boolean? = null, val detail: String? = null,
+    val safetyLimits: String? = null,
 )
 data class SemState(
     val loading: Boolean = true,
@@ -259,6 +262,12 @@ class SemSession(private val application: Application) {
                 val session = json.getString("session")
                 val id = json.getLong("commandId")
                 val applied = json.get("applied") as? Boolean ?: error("Invalid relay state")
+                val trip = json.optString("safetyTrip").takeIf { it.isNotBlank() }
+                val limits = if (json.has("safeMinVoltage")) {
+                    "Safety: ${json.getDouble("safeMinVoltage").clean()}–${json.getDouble("safeMaxVoltage").clean()} V · " +
+                        "${json.getDouble("safeMinFrequency").clean()}–${json.getDouble("safeMaxFrequency").clean()} Hz · " +
+                        "≤${json.getDouble("safeMaxCurrent").clean()} A · ≤${json.getDouble("safeMaxPower").clean()} W"
+                } else null
                 require(node.isNotBlank() && node.length <= 128 && session.matches(Regex("[0-9a-f]{16}")))
                 val relay = state.value.relay
                 if (relaySession != null && (relaySession != session || relay?.nodeId != node)) return
@@ -273,7 +282,8 @@ class SemSession(private val application: Application) {
                 val afterSequence = json.optLong("afterSequence", -1)
                 loadCheck = if (off.isFinite() && on.isFinite() && off >= 0 && on > off && afterSequence >= 0)
                     LoadCheck(json.getString("logId"), off, on, afterSequence) else null
-                mutableState.update { it.copy(relay = RelayStatus(node, applied)) }
+                mutableState.update { it.copy(relay = RelayStatus(node, applied,
+                    detail = trip?.let { reason -> "Safety trip: ${reason.replace('-', ' ')}" }, safetyLimits = limits)) }
             }
             "SUMMARY" -> {
                 val summary = RecoveryProtocol.summary(json)

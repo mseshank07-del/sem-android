@@ -86,8 +86,18 @@ uint32_t nextMountRetry;
 bool retryMount = false;
 #ifdef SEM_RELAY_GPIO
 bool relayOn = false;
+bool relayStateDirty = false;
 uint32_t lastRelayCommand = 0;
 char relaySession[17];
+const char *relayTrip = nullptr;
+uint32_t lastValidMeterAt = 0;
+#if !defined(SEM_SAFE_MIN_V) || !defined(SEM_SAFE_MAX_V) || !defined(SEM_SAFE_MIN_HZ) || \
+    !defined(SEM_SAFE_MAX_HZ) || !defined(SEM_SAFE_MAX_A) || !defined(SEM_SAFE_MAX_W)
+#error "Relay builds require voltage, frequency, current and power safety limits."
+#endif
+static_assert(SEM_SAFE_MIN_V > 0 && SEM_SAFE_MAX_V > SEM_SAFE_MIN_V, "Invalid safe voltage range");
+static_assert(SEM_SAFE_MIN_HZ > 0 && SEM_SAFE_MAX_HZ > SEM_SAFE_MIN_HZ, "Invalid safe frequency range");
+static_assert(SEM_SAFE_MAX_A > 0 && SEM_SAFE_MAX_W > 0, "Invalid safe load limits");
 #if defined(SEM_LOAD_OFF_W) != defined(SEM_LOAD_ON_W)
 #error "Provide both measured load thresholds or neither."
 #endif
@@ -272,12 +282,37 @@ bool readMeter(EnergySample &sample) {
   return isfinite(sample.current) && isfinite(sample.frequency) && isfinite(sample.power) &&
          isfinite(sample.energy) && isfinite(sample.factor);
 }
+
+#ifdef SEM_RELAY_GPIO
+const char *unsafeReason(const EnergySample &sample) {
+  if (sample.voltage < SEM_SAFE_MIN_V || sample.voltage > SEM_SAFE_MAX_V) return "unsafe-voltage";
+  if (sample.frequency < SEM_SAFE_MIN_HZ || sample.frequency > SEM_SAFE_MAX_HZ) return "unsafe-frequency";
+  if (sample.current > SEM_SAFE_MAX_A) return "over-current";
+  if (sample.power > SEM_SAFE_MAX_W) return "over-power";
+  return nullptr;
+}
+
+void forceRelayOff(const char *reason) {
+  gpio_set_level(gpio_num_t(SEM_RELAY_GPIO), !SEM_RELAY_ACTIVE_LEVEL);
+  relayOn = false;
+  relayTrip = reason;
+  relayStateDirty = true;
+  Serial.printf("Relay safety OFF: %s\n", reason);
+}
+#endif
 #endif
 
 void acquire() {
   Sample sample{};
 #ifdef SEM_ENERGY_NODE
   const bool valid = readMeter(sample);
+#ifdef SEM_RELAY_GPIO
+  lastValidMeterAt = valid ? millis() : 0;
+  if (relayOn) {
+    if (!valid) forceRelayOff("meter-unavailable");
+    else if (const char *reason = unsafeReason(sample)) forceRelayOff(reason);
+  }
+#endif
 #else
   sample.temperature = sensor.readTemperature();
   sample.humidity = sensor.readHumidity();
@@ -332,6 +367,13 @@ void reportRelay(uint32_t commandId = 0) {
   cJSON_AddNumberToObject(json, "commandId", commandId);
   cJSON_AddBoolToObject(json, "applied", relayOn);
   cJSON_AddNumberToObject(json, "afterSequence", activeLog.last);
+  cJSON_AddNumberToObject(json, "safeMinVoltage", SEM_SAFE_MIN_V);
+  cJSON_AddNumberToObject(json, "safeMaxVoltage", SEM_SAFE_MAX_V);
+  cJSON_AddNumberToObject(json, "safeMinFrequency", SEM_SAFE_MIN_HZ);
+  cJSON_AddNumberToObject(json, "safeMaxFrequency", SEM_SAFE_MAX_HZ);
+  cJSON_AddNumberToObject(json, "safeMaxCurrent", SEM_SAFE_MAX_A);
+  cJSON_AddNumberToObject(json, "safeMaxPower", SEM_SAFE_MAX_W);
+  if (relayTrip) cJSON_AddStringToObject(json, "safetyTrip", relayTrip);
 #ifdef SEM_LOAD_ON_W
   cJSON_AddNumberToObject(json, "loadOffWatts", SEM_LOAD_OFF_W);
   cJSON_AddNumberToObject(json, "loadOnWatts", SEM_LOAD_ON_W);
@@ -348,9 +390,27 @@ void setRelay(cJSON *json) {
   if (!cJSON_IsBool(desired) || id < 1 || id > UINT32_MAX || floor(id) != id || id < lastRelayCommand) return;
   if (id > lastRelayCommand) {
     const bool requested = cJSON_IsTrue(desired);
+    if (requested) {
+      EnergySample latest{};
+      if (strcmp(sensorStatus, "ok") || !lastValidMeterAt || millis() - lastValidMeterAt > 2500 ||
+          !readSample(activeLog, activeLog.last, latest)) {
+        relayTrip = "meter-unavailable";
+        lastRelayCommand = uint32_t(id);
+        reportRelay(lastRelayCommand);
+        return;
+      }
+      if (const char *reason = unsafeReason(latest)) {
+        relayTrip = reason;
+        lastRelayCommand = uint32_t(id);
+        reportRelay(lastRelayCommand);
+        return;
+      }
+    }
     if (gpio_set_level(gpio_num_t(SEM_RELAY_GPIO), requested ? SEM_RELAY_ACTIVE_LEVEL : !SEM_RELAY_ACTIVE_LEVEL) != ESP_OK)
       return;
     relayOn = requested;
+    relayTrip = nullptr;
+    relayStateDirty = false;
     lastRelayCommand = uint32_t(id);
   }
   reportRelay(lastRelayCommand);
@@ -506,6 +566,12 @@ void loop() {
   }
   if (int32_t(millis() - nextSample) >= 0) {
     acquire();
+#ifdef SEM_RELAY_GPIO
+    if (relayStateDirty && hello && connected) {
+      relayStateDirty = false;
+      reportRelay();
+    }
+#endif
     nextSample = millis() + intervalMs;
   }
   if (retryMount && !replay.log && int32_t(millis() - nextMountRetry) >= 0) {

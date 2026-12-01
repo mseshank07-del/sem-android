@@ -360,3 +360,11 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Passed Android unit tests, lint and 11 emulator storage tests. All three ESP32 firmware profiles compiled.
 - Installed the APK on the iQOO and verified the 1,318 saved records and the Bluetooth reconnect.
 - Details: LOG_FILES/2026-12-01_1806_sem_reliability_fixes.txt.
+
+01 December 2026, 18:21 IST — Built guarded relay control in SEM 0.12.0
+- Verified live PZEM, SD and Android readings with the relay safely OFF.
+- Added fresh-meter gating, voltage/frequency/current/power trips, automatic OFF,
+  acknowledged safety status and an Android ON confirmation dialog.
+- Compiled the APK and relay firmware. Flashing and live relay operation remain
+  pending supervisor-controlled mains isolation and re-energization.
+- Details: LOG_FILES/2026-12-01_1821_guarded_relay_control.txt.

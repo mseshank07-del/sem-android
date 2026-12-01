@@ -241,6 +241,7 @@ private fun DashboardPage(
     onChartDay: (Long) -> Unit, onRelay: (Boolean) -> Unit, refreshRelay: () -> Unit,
     onMetricHistory: (String) -> Unit,
 ) {
+    var confirmRelayOn by remember { mutableStateOf(false) }
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
     val temperature = reading?.metric("temperature")
@@ -291,16 +292,26 @@ private fun DashboardPage(
                     null -> "Measured load unknown"
                 }, color = Muted, style = MaterialTheme.typography.bodySmall)
                 relay.detail?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                relay.safetyLimits?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (relay.applied == null && !relay.pending) {
                         OutlinedButton(onClick = refreshRelay) { Text("Check relay") }
                     } else {
-                        OutlinedButton(onClick = { onRelay(true) }, enabled = !relay.pending && relay.applied == false) { Text("Turn on") }
+                        OutlinedButton(onClick = { confirmRelayOn = true }, enabled = !relay.pending && relay.applied == false) { Text("Turn on") }
                         OutlinedButton(onClick = { onRelay(false) }, enabled = !relay.pending && relay.applied == true) { Text("Turn off") }
                     }
                 }
             }
         }
+    }
+    if (confirmRelayOn) {
+        AlertDialog(
+            onDismissRequest = { confirmRelayOn = false },
+            title = { Text("Turn on bulb?") },
+            text = { Text("SEM will energize the relay output. Keep the supervised fixture enclosed. The ESP32 will switch OFF automatically if the meter fails or an electrical safety limit is crossed.") },
+            confirmButton = { Button(onClick = { confirmRelayOn = false; onRelay(true) }) { Text("Turn on") } },
+            dismissButton = { TextButton(onClick = { confirmRelayOn = false }) { Text("Cancel") } },
+        )
     }
     if (electrical != null || energyReading != null) {
         PaperPanel(Modifier.fillMaxWidth()) {

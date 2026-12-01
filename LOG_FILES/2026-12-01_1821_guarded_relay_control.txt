@@ -1,0 +1,37 @@
+SEM 0.12.0 | Guarded bulb relay control
+01 December 2026, 18:21 IST
+
+Live read-only verification
+- With the supervised mains fixture energized, USB serial showed the PZEM at
+  253.3-253.5 V and 50.0 Hz. Current and active power were zero because the
+  fail-safe relay output remained OFF.
+- The microSD was ready and appended one verified electrical record per second.
+- The iQOO dashboard showed the same voltage/current/frequency values as
+  "Live - SD confirmed", proving SD -> BLE -> Android delivery.
+
+Firmware changes
+- Kept the selected GPIO 4 active-low relay OFF at startup.
+- Added a fresh-meter prerequisite for every ON command.
+- Added automatic OFF for meter loss and conservative one-bulb limits:
+  190-260 V, 45-55 Hz, 1.0 A maximum and 200 W maximum.
+- Added explicit safety-trip reasons and reported the configured limits in the
+  acknowledged RELAY_STATE message.
+- Preserved the authenticated BLE session and monotonic command ID checks.
+
+Android changes
+- Added a confirmation dialog before energizing the relay.
+- Displayed the limits and safety-trip reason separately from commanded output
+  and measured-load detection.
+- Version updated to 0.12.0 (version code 15).
+
+Verification
+- Android unit tests, lint analysis and debug APK build completed. Lint contains
+  existing compatibility warnings but no build-stopping error.
+- Relay firmware compiled for ESP32-S3: 681,093 bytes program, 28,480 bytes
+  global RAM. SHA-256:
+  bbe2009e4da81a6ce00737b1dc3d5b678dedeb72c0e97b2384c5ed2e95f1621e
+- APK and firmware binaries were placed in artifacts/. APK installation was
+  deferred because the iQOO disconnected from ADB.
+- The relay firmware has not yet been flashed and the relay has not been
+  operated. Mains must be isolated by the supervisor before flashing/reset
+  checks, followed by supervised energization for the live ON/OFF test.
