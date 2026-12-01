@@ -328,3 +328,7 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Released as SEM 0.10.0.
 - Details: LOG_FILES/2026-12-01_1521_navigation_calendar_chart_fixes.txt.
 
+
+01 December 2026, 16:41 IST — Proposed PZEM and relay implementation
+- Reviewed the 0.10.0 firmware and Android code, hardware photos and meter documentation. Planned the electrical readings, SD migration, Bluetooth relay commands, dashboard and bench tests.
+- Full work order: LOG_FILES/2026-12-01_1641_pzem_relay_work_order.txt.

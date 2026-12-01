@@ -1,0 +1,89 @@
+SEM | Implementation work order | Bulb energy monitoring and relay control
+1 December 2026, 16:41 IST | Proposed | Baseline SEM Android 0.10.0, commit 65f6935
+
+DELIVERY OBJECTIVE
+
+On the iQOO, select the energy node, see electrical readings physically read back from its SD card, operate one bulb over Bluetooth, and recover readings after leaving Bluetooth range. The app must distinguish the output the ESP32 applied from the load the meter detected. The firmware remains responsible for sampling with the phone absent. The existing Plain 1C interface, Android collector and historical environmental records are part of the baseline.
+
+BUILD IN THIS ORDER
+
+1. Hardware owner and lab supervisor | Qualify the bench
+
+The photos show an ESP32-S3 with expansion board, a SPI card adapter, a PZEM-004T-100A with external current transformer (CT), an HW-316 four-channel relay board, and an empty lamp holder. Record the meter protocol revision, board pin labels, UART RX/TX assignments, logic levels, relay channel, GPIO, supply and active polarity. The existing card configuration is CS 10, MOSI 11, SCK 12, MISO 13. Verify it against this assembly. Select one channel for the bulb. Firmware pin assignments depend on the signed bench sheet.
+
+Test relay startup/reset and ON/OFF with a low-voltage test load first. Have a qualified lab supervisor inspect the de-energized setup and provide an enclosed, protected mains test fixture. The design needs the PZEM powered and communicating in both relay states, with the CT measuring only the bulb branch current. A reference plug-in wattmeter and a bulb with a recorded rating make the result reproducible.
+
+Pass when the supervisor has verified the bench and one chosen relay channel stays off at power-up and reset. Provide the pin sheet, model/revision evidence, and the reference meter details.
+
+2. Firmware owner | Read the actual meter over UART
+
+Add a PZEM reader beside firmware/SemSdNode/SemSdNode.cpp. Keep hardware pins in build configuration. Select the driver after confirming the protocol. For a compatible V3 meter use the PZEM004Tv30 library on a dedicated hardware UART, with the USB console available for diagnostics. Pin the tested library version in the build instructions.
+
+Acquire one coherent meter sample per interval. Contract for this profile:
+  voltage V, current A, frequency Hz, active_power W, energy_total kWh, power_factor 1 (dimensionless).
+Use the meter's active power and energy registers. energy_total is a cumulative counter. Keep it across ON/OFF and reboot. For a session, subtract the initial value from the final one and mark counter resets or gaps explicitly. Pick a long enough reference run for its energy resolution. Target a one-second poll and measure effective refresh on the actual meter. A timeout or bad response becomes a meter error. Never manufacture a zero reading.
+
+Pass when fresh OFF and ON measurements repeat and agree with the reference within an agreed tolerance based on the meter specs and reference resolution. Valid voltage and frequency can continue while the bulb draws negligible current. Keep the serial capture.
+
+3. Firmware and protocol owners | Make the SD record the source
+
+Keep the original /sem-v1.bin reader for 24-byte DHT records. Give electrical readings a separate versioned file, header, log ID, explicit numeric units and record layout. Preserve sequence, boot ID, uptime, time quality and checksum. If relay output is recorded with a sample, snapshot it at acquisition. Live and historical delivery must reproduce the same record content. Declare the new capability in SUMMARY so the app knows which controls belong to this node.
+
+Read meter -> append -> flush/close -> reopen by sequence -> verify checksum, identity and bytes -> send that readback as LIVE_RECORD. Increment the committed sequence after successful verification. Keep logging when disconnected. Route HISTORY_REQUEST by log ID and enumerate old and new available logs in HELLO/SUMMARY. On a short write, full card or invalid tail, keep the valid prefix recoverable, report an SD fault, and retain evidence. Never reformat automatically. Check record size/offset and explicitly bound card/file capacity.
+
+The current BLE encoder has a 1,000-byte Base64 output buffer. Measure the longest six-metric frame before enabling it. Use a checked size limit, report encode failures and retain the existing SEM1 frame/CRC and sequential writes. Alternate complete live and history frames. Account for command response time under backlog.
+
+Pass when a desktop read-only check of SD bytes agrees with the Android CSV by node/log/sequence and values, a reboot continues the log, and a failed SD write produces no SD-confirmed reading. Verify an old DHT log can still be recovered.
+
+4. Firmware and Android protocol owners | Implement explicit relay control
+
+Agree on commands and fixtures in docs/DATA_PROTOCOL.md before parallel coding. Suggested names: SET_RELAY, GET_RELAY_STATE, RELAY_STATE. Use the existing BLE service. An authorized foreground user action sends the current node, boot/session identity, unique command ID, selected channel and explicit ON or OFF. The node validates the caller and request, applies the logical output, then returns the applied value and command ID. A BLE write callback means delivery to the Bluetooth stack. The application reply is the evidence that firmware applied the output. Keep command replies independent of SD and separate from reading ACK and history.
+
+Example contract:
+  SET_RELAY(node, session, commandId, channel=1, desired=ON)
+  RELAY_STATE(node, session, commandId, channel=1, applied=ON, sampleBoundary=N)
+  LIVE_RECORD(node, log, boot, sequence>N, metrics=...) from a later acquisition
+Include the log/boot in the boundary or use another unambiguous acquisition marker. Status can still be reported with SD unavailable. Process duplicates without reapplying them; reject stale/foreign sessions and out-of-order command IDs. Allow one command in flight. Invalidate queued commands on connection change. If the acknowledgement times out or the link drops, mark the outcome unknown and query the node on reconnect. A queued ON command must never execute after reconnection or reboot.
+
+Control policy proposed for the supervised bulb prototype: OFF at boot, hold last applied output across a phone disconnect, query after reconnect. A physical means of switching off remains available to the operator. Confirm this policy with the supervisor before live use. Pair an authorized controller during local commissioning, use an authenticated encrypted BLE link and check the enrolled controller identity before actuation. A per-device commissioning passkey can be provided over the local console during setup. Keep pairing secrets out of source control. Validate OFF control with SD/meter faults.
+
+Pass when two ON requests leave one ON state, a timed-out acknowledgement resolves by query, power cycling leaves the bulb off, and a second unenrolled phone cannot operate it.
+
+5. Android owner | Extend SEM's existing screens
+
+In protocol/RecordMessageCodec.kt and protocol/RecoveryProtocol.kt reuse generic metric decoding and add capability/control message handling where needed. In ui/SemSession.kt route replies separately from readings and invalidate pending controls on disconnect. Reuse data/ble/BleTransport.kt and CollectionService.kt for scanning, sequential writes and background collection. In ui/SemScreen.kt replace the fixed temperature/humidity display for energy nodes with unit-aware electrical cards, per-metric history, and one explicit ON/OFF control bound to the currently connected energy node.
+
+Display three things independently: pending command, applied relay output and measured load. Example: “Relay output ON | No measurable load.” For load detection use the real bulb's OFF and ON references, separate thresholds to avoid flicker and two consecutive fresh valid samples. Display “Unknown” for missed/stale measurements or overlap with the meter's low-current limit. After switching, require live samples from the same node acquired after the change. Recovered records, a relay click, supply voltage and old readings cannot confirm current load. Unexpected draw with output OFF is a mismatch for inspection. Current confirms electrical draw; visible light would require optical evidence.
+
+LocalReadingRepository.kt already saves and exports arbitrary metrics. The existing chartDay query groups by the phone save time and chooses one row per 15-minute interval. Base energy history on acquisition time when valid. Add a phone time-sync exchange for each boot that can be synchronized. For records with no reliable time, retain boot/sequence/uptime and show “Measurement time unknown” and the separate phone receipt time. Never assign yesterday's offline samples to today's measurement chart. Group by node and metric, display gaps, and allow a short bulb ON event to appear (for example min/max for power, last counter value for cumulative energy). Preserve raw samples in history/export. Check Excel memory and worksheet row limits at the target sampling rate before claiming long-session export support.
+
+Pass when an energy node, an environmental node and an offline historical node each display the appropriate controls/units. Confirm per-metric history, calendar, CSV, Excel, background reception, scroll restoration and graph swiping on the physical handset.
+
+6. Independent QA owner | Prove the complete chain and prepare the mentor demo
+
+Run existing Android unit tests, lint, debug assembly and device tests; compile both firmware profiles. Add targeted tests for enlarged frames, meter failures, SD compatibility, missing and duplicate sequences, stale ACKs, command timeouts, foreign controllers and history arriving mid-command. Configure test fixtures in tests only. A simulated pass is useful for development; mark physical acceptance separately.
+
+Suggested bench runs and evidence:
+  A. Record bulb OFF and ON against the reference instrument and photograph the display at each state. Record meter uncertainty and detection limits.
+  B. Switch ON with the lab's prepared open-load condition. Expect applied ON and no measurable draw. With the meter unavailable, expect unknown. Exercise the OFF command in either condition.
+  C. Run at the target one-second poll for 30 minutes, including two minutes away from the phone. Compare every committed SD record with the phone export after recovery. Require zero missing committed records, zero conflicting duplicates and identical values to recorded precision.
+  D. Test screen off, app switching, loss of BLE during ON, ESP restart, missing/full card, and an interrupted SD record. Require zero false ON confirmations and zero retransmitted stale commands. Verify recovery across a date boundary.
+  E. Record actual sample intervals, tap-to-ack times and SD-readback-to-screen latency during live collection and recovery. Align clocks or use a shared test trace before subtracting device times. Proposed target for live display: 95% of readings within two seconds of SD verification while connected. Measure and report sustained rate and maximum delay separately.
+  F. Record tested APK/firmware versions, phone and meter models, bench configuration, raw export, matching SD records and measured results. Add a dated entry to LOGBOOK.txt and a detail file under LOG_FILES for each implementation milestone.
+
+WORK ASSIGNMENT
+
+The hardware owner can qualify the bench while the firmware and Android owners agree message units, example frames, command identity and error states. Then firmware owns UART + storage + node control, Android owns session + screen + history, and QA writes fixtures from the same protocol examples. Integrate read-only metering on the bench first. Enable relay control for the qualified one-bulb setup after its separate low-voltage tests pass. Present verified results for this bench before considering additional loads or ML. A calibrated threshold is sufficient for the proposed measured-load indicator.
+
+ENGINEERING REFERENCES
+
+PZEM-004T V3 library author, supported metrics, AC-powered measurement section, protocol and examples
+https://github.com/mandulaj/PZEM-004T-v30
+PZEM-004T V3 technical document, 100 A variant and stated 0.02 A starting current (page 6)
+https://robu-prod-media.s3.ap-south-1.amazonaws.com/uploads/2018/03/Peacefair-PZEM-004T-AC-Multi-function-Electric-Energy-Metering-Power-Monitor-1.pdf
+Espressif, ESP32-S3 hardware UART and configurable pins
+https://docs.espressif.com/projects/arduino-esp32/en/latest/api/serial.html
+Espressif, Bluetooth pairing, bonding, authentication and authorization
+https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/smp.html
+Android Developers, background Bluetooth connections
+https://developer.android.com/develop/connectivity/bluetooth/ble/background
