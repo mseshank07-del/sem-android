@@ -346,3 +346,7 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Backed up the existing application region, flashed the metering-only build and verified the write.
 - After reseating the microSD, Bluetooth reported both the energy and legacy logs ready.
 - Details: LOG_FILES/2026-12-01_1732_energy_node_usb_verification.txt.
+
+01 December 2026, 17:45 IST — Installed SEM 0.11.0 on the iQOO 13
+- Installed the preview APK as an upgrade and verified Android reports version code 13.
+- Connected to SEM Energy Node. Verified Meter unavailable in the electrical dashboard with mains isolated and observed 110 legacy readings recovered to History during the check.
