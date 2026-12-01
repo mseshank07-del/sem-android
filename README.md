@@ -1,6 +1,7 @@
 # SEM Android
 
-Version **0.11.0** adds an SD-backed electrical dashboard for the PZEM meter and optional BLE relay control.
+Version **0.11.1** improves SD fault recovery, electrical charts, history filters, and large exports.
+The PZEM dashboard and optional BLE relay use the same Android app.
 The energy and relay firmware profiles are bench candidates. Physical commissioning is pending.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:

@@ -82,6 +82,8 @@ char node[24];
 const char *sensorStatus = "unknown";
 uint32_t bootId;
 uint32_t nextSample;
+uint32_t nextMountRetry;
+bool retryMount = false;
 #ifdef SEM_RELAY_GPIO
 bool relayOn = false;
 uint32_t lastRelayCommand = 0;
@@ -118,19 +120,19 @@ bool readSample(const Log &log, uint32_t seq, Record &sample) {
 }
 
 template <typename Record>
-void mountLog(Log &log, bool create) {
+bool mountLog(Log &log, bool create) {
   log.status = "error";
   Header header{log.magic, esp_random(), esp_random()};
   if (!SD.exists(log.path)) {
-    if (!create) return;
-    File out = SD.open(log.path, FILE_WRITE);
-    if (!out || out.write(reinterpret_cast<const uint8_t *>(&header), sizeof(header)) != sizeof(header)) return;
+    if (!create) return true;
+    File out = SD.open(log.path, FILE_APPEND);
+    if (!out || out.size() != 0 || out.write(reinterpret_cast<const uint8_t *>(&header), sizeof(header)) != sizeof(header)) return false;
     out.flush();
     out.close();
   }
   File file = SD.open(log.path, FILE_READ);
-  if (!file || file.read(reinterpret_cast<uint8_t *>(&header), sizeof(header)) != sizeof(header) ||
-      header.magic != log.magic || file.size() > UINT32_MAX) return;
+  if (!file || file.read(reinterpret_cast<uint8_t *>(&header), sizeof(header)) != sizeof(header)) return false;
+  if (header.magic != log.magic || file.size() > UINT32_MAX) return true;
   const auto bytes = file.size() - sizeof(header);
   log.last = bytes / sizeof(Record);
   file.close();
@@ -143,6 +145,7 @@ void mountLog(Log &log, bool create) {
   while (log.last && complete - log.last < 32 && !readSample(log, log.last, last)) --log.last;
   if (complete - log.last == 32) log.last = 0;
   if (log.last == complete && bytes % sizeof(Record) == 0) log.status = "ready";
+  return true;
 }
 
 cJSON *message(const char *type, const Log &log) {
@@ -189,6 +192,22 @@ void summarize(const Log &log) {
   if (&log == &activeLog) cJSON_AddStringToObject(json, "profile", "energy");
 #endif
   notify(json);
+}
+
+void mountStorage() {
+  if (!SD.begin(SEM_SD_CS, SPI, 4000000)) {
+    retryMount = true;
+    return;
+  }
+  retryMount = false;
+#ifdef SEM_ENERGY_NODE
+  environmentLog = Log{"/sem-v1.bin", 0x314d4553, "sd"};
+  if (SD.exists(environmentLog.path)) mountLog<EnvironmentSample>(environmentLog, false);
+  activeLog = Log{"/sem-energy-v1.bin", 0x31454d53, "sd-energy"};
+#else
+  activeLog = Log{"/sem-v1.bin", 0x314d4553, "sd"};
+#endif
+  retryMount = !mountLog<Sample>(activeLog, true);
 }
 
 void addMetric(cJSON *metrics, const char *sensorId, const char *key, float value, const char *unit) {
@@ -287,7 +306,13 @@ void acquire() {
       Serial.printf("SD #%lu: %.2f C, %.2f %%\n", (unsigned long)activeLog.last, readback.temperature, readback.humidity);
 #endif
       if (hello) sendRecord(activeLog, readback, "LIVE_RECORD");
-    } else activeLog.status = "error";
+    } else {
+      activeLog.status = "error";
+      // A full or structurally damaged card must not be rewritten. A transient
+      // I/O error may recover when the card is remounted.
+      retryMount = endOffset <= UINT32_MAX;
+      nextMountRetry = millis() + 5000;
+    }
   }
   if (strcmp(previousSd, activeLog.status) || strcmp(previousSensor, sensorStatus)) {
     Serial.printf("SD: %s, sensor: %s\n", activeLog.status, sensorStatus);
@@ -413,12 +438,8 @@ void setup() {
   sensor.begin();
 #endif
   SPI.begin(SEM_SD_SCK, SEM_SD_MISO, SEM_SD_MOSI, SEM_SD_CS);
-  if (SD.begin(SEM_SD_CS, SPI, 4000000)) {
-#ifdef SEM_ENERGY_NODE
-    if (SD.exists(environmentLog.path)) mountLog<EnvironmentSample>(environmentLog, false);
-#endif
-    mountLog<Sample>(activeLog, true);
-  }
+  mountStorage();
+  nextMountRetry = millis() + 5000;
   Serial.printf("SEM node %s, log %s, SD %s, records %lu\n", node, activeLog.id, activeLog.status, (unsigned long)activeLog.last);
   incoming = xQueueCreate(16, sizeof(Chunk));
 #ifdef SEM_ENERGY_NODE
@@ -487,6 +508,15 @@ void loop() {
     acquire();
     nextSample = millis() + intervalMs;
   }
+  if (retryMount && !replay.log && int32_t(millis() - nextMountRetry) >= 0) {
+    nextMountRetry = millis() + 5000;
+    SD.end();
+    mountStorage();
+    if (hello && !retryMount) {
+      if (&environmentLog != &activeLog && strcmp(environmentLog.id, "sd-unavailable")) summarize(environmentLog);
+      summarize(activeLog);
+    }
+  }
   if (replay.log && hello && connected) {
     auto &log = *replay.log;
     if (replay.next <= replay.to && replay.next <= log.last) {
@@ -505,14 +535,9 @@ void loop() {
       }
       if (sent) ++replay.next;
       else {
-        log.status = "error";
-        log.last = replay.next - 1;
-        summarize(log);
-        auto *end = message("HISTORY_END", log);
-        cJSON_AddNumberToObject(end, "fromSequence", replay.from);
-        cJSON_AddNumberToObject(end, "toSequence", replay.to);
-        notify(end);
-        replay.log = nullptr;
+        auto *gap = message("HISTORY_GAP", log);
+        cJSON_AddNumberToObject(gap, "sequence", replay.next++);
+        notify(gap);
       }
     } else {
       auto *json = message("HISTORY_END", log);

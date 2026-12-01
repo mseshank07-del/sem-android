@@ -50,7 +50,8 @@ class BleTransport(private val context: Context) : Closeable {
     private var gatt: BluetoothGatt? = null
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var payloadSize = 20
-    private val writes = ArrayDeque<ByteArray>()
+    private data class Write(val bytes: ByteArray, val onWritten: (() -> Unit)? = null)
+    private val writes = ArrayDeque<Write>()
     private var writing = false
     private var reconnectAddress: String? = null
     private var retries = 0
@@ -192,7 +193,7 @@ class BleTransport(private val context: Context) : Closeable {
             if (device !== gatt || characteristic.uuid != WRITE || !writing) return
             clearTimeout(); writing = false
             if (status != BluetoothGatt.GATT_SUCCESS) { failed("Command write failed ($status)"); return }
-            if (writes.isNotEmpty()) writes.removeFirst()
+            writes.removeFirstOrNull()?.onWritten?.invoke()
             writeNext()
         }
     }
@@ -202,12 +203,15 @@ class BleTransport(private val context: Context) : Closeable {
         catch (_: SecurityException) { failed("Bluetooth permission changed") }
     }
 
-    fun send(message: String, requireIdle: Boolean = false): Boolean {
+    fun send(message: String, requireIdle: Boolean = false, onWritten: (() -> Unit)? = null): Boolean {
         if (!state.value.ready) return false
         if (requireIdle && (writing || writes.isNotEmpty())) return false
         val chunks = WireFrame.encode(message).toList().chunked(payloadSize).map { it.toByteArray() }
         if (writes.size + chunks.size > 1_024) { failed("Command queue full; reconnect to retry history"); return false }
-        writes.addAll(chunks); writeNext(); return true
+        val connection = gatt ?: return false
+        chunks.forEachIndexed { index, bytes -> writes.addLast(Write(bytes, onWritten.takeIf { index == chunks.lastIndex })) }
+        writeNext()
+        return gatt === connection
     }
 
     private fun writeNext() {
@@ -215,7 +219,7 @@ class BleTransport(private val context: Context) : Closeable {
         val device = gatt ?: return
         val characteristic = writeCharacteristic ?: return
         try {
-            val bytes = writes.first()
+            val bytes = writes.first().bytes
             val ok = if (Build.VERSION.SDK_INT >= 33)
                 device.writeCharacteristic(characteristic, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
             else { characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; characteristic.value = bytes; device.writeCharacteristic(characteristic) }

@@ -112,14 +112,25 @@ The electrical record uses sensor ID `pzem-01` and metric keys
 `HELLO` optionally carries `phoneTimeMs`. The ESP32 latches a time
 reference once per boot and persists it in each subsequent measurement.
 Readings made before synchronization keep an unknown measurement time.
+SEM 0.11.1 can plot records from up to 24 hours before an observed clock
+anchor from the same node, log and boot. The graph labels those times as
+estimated. An unanchored boot keeps its readings in History and exports
+with an unknown measurement date.
+
+If the firmware cannot read a requested sequence, it sends `HISTORY_GAP`
+with the same `nodeId` and `logId` and the failed `sequence`. It continues
+to the next sequence and sends the normal `HISTORY_END`. SEM 0.11.1
+remembers those gaps for the current recovery session and reports the
+missing count. A new connection or manual recovery retries those positions.
 
 Relay-capable firmware replies to `HELLO` and `GET_RELAY_STATE` with
 `RELAY_STATE`. The reply includes `nodeId`, `logId`, the link's
 `session` token, `commandId` (zero for state queries), `applied` and
 `afterSequence`. `SET_RELAY` contains `nodeId`, `session`,
 `commandId` (sequential positive integer), and `desired` (boolean).
-The ESP32 replies with the command ID after applying its output. A query
-or timeout never repeats a switch command. The connection must authenticate
+The ESP32 replies with the command ID after applying its output. SEM starts
+the reply timer after the final GATT write completes. A query or timeout
+never repeats a switch command. The connection must authenticate
 before its relay-enabled write characteristic accepts messages.
 Optional `loadOffWatts` and `loadOnWatts` indicate calibrated thresholds.
 Only later live samples from that same log can verify electrical draw.

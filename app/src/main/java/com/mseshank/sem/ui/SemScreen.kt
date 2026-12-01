@@ -78,6 +78,7 @@ fun SemScreen(model: SemSession) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var historyMetric by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(historyMetric) { model.selectHistoryMetric(historyMetric) }
     val backStack = remember { mutableStateListOf<Pair<Int, String?>>() }
     val pageScrolls = listOf(rememberScrollState(), rememberScrollState(), rememberScrollState(), rememberScrollState())
     val historyListState = rememberLazyListState()
@@ -108,7 +109,7 @@ fun SemScreen(model: SemSession) {
         if (addToHistory) backStack += tab to historyMetric
         tab = index
         historyMetric = if (index == 2) metric else null
-        if (index == 0 && state.page != 0) model.nextPage(-state.page)
+        model.selectHistoryMetric(historyMetric)
     }
     BackHandler(enabled = backStack.isNotEmpty()) {
         val destination = backStack.removeAt(backStack.lastIndex)
@@ -309,7 +310,7 @@ private fun DashboardPage(
                     electrical?.sdStatus == "error" -> "SD card error"
                     electrical?.sdStatus == "missing" -> "SD card unavailable"
                     electrical?.sensorStatus == "error" -> "Meter unavailable"
-                    state.liveLatest?.record?.id == energyReading?.record?.id && energyReading != null -> "Live · SD confirmed"
+                    state.liveFresh && state.liveLatest?.record?.id == energyReading?.record?.id && energyReading != null -> "Live · SD confirmed"
                     energyReading != null -> "Last saved · SD confirmed"
                     else -> "Waiting for a verified SD reading"
                 }
@@ -317,7 +318,7 @@ private fun DashboardPage(
                 if (energyReading != null) {
                     val measured = energyReading.record.measuredAtMs
                     Text(measured?.let { "Measured ${DateFormat.getDateTimeInstance().format(Date(it))}" }
-                        ?: "Measurement time unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        ?: "Measurement time unavailable · saved in History", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 if (state.chartLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 electricalMetrics.forEach { (key, label) ->
@@ -508,12 +509,12 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
                         Button(onClick = onExportExcel, enabled = state.savedCount > 0, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) { Text("Export Excel") }
                     }
                 }
-                if (state.message == "CSV exported" || state.message.startsWith("Export failed")) {
+                if (state.message in listOf("CSV exported", "Excel exported") || state.message.startsWith("Export failed")) {
                     Text(state.message, style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
         }
-        val visible = state.recent.filter { metricFilter == null || it.metric(metricFilter) != null }
+        val visible = if (state.historyMetric == metricFilter) state.recent else emptyList()
         items(visible, key = { "${it.record.id.nodeId.length}:${it.record.id.nodeId}${it.record.id.logId}:${it.record.id.sequence}" }) { saved ->
             HistoryRow(saved, metricFilter)
         }
@@ -541,7 +542,10 @@ private fun HistoryRow(saved: SavedReading, metricFilter: String? = null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("#${record.id.sequence}", fontWeight = FontWeight.SemiBold)
-                    Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(saved.savedAtMs)), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM)
+                        .format(Date(record.measuredAtMs ?: saved.savedAtMs))
+                    Text(if (record.measuredAtMs == null) "Saved $time" else "Measured $time",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     val metrics = if (metricFilter == null) record.metrics else listOfNotNull(saved.metric(metricFilter))
@@ -708,6 +712,9 @@ private fun DayTrend(metric: Metric, samples: List<Pair<SavedReading, Double>>, 
     val chartWidth = (96 * 18).dp
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("$name ($unit) · 15-minute intervals", style = MaterialTheme.typography.labelMedium)
+        if (samples.any { it.first.estimatedAtMs != null }) {
+            Text("Includes times estimated from the node’s clock sync.", color = axis, style = MaterialTheme.typography.bodySmall)
+        }
         Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
             Canvas(Modifier.width(chartWidth).height(170.dp).semantics {
                 contentDescription = "$name full-day chart, ${samples.size} recorded intervals"
@@ -730,9 +737,8 @@ private fun DayTrend(metric: Metric, samples: List<Pair<SavedReading, Double>>, 
                     drawText(label, topLeft = Offset(left - label.size.width - 4.dp.toPx(), y - label.size.height / 2f))
                 }
                 val path = Path()
-                samples.sortedBy { it.first.record.measuredAtMs ?: it.first.savedAtMs }.forEachIndexed { index, (saved, value) ->
-                    val chartTime = saved.record.measuredAtMs ?: saved.savedAtMs
-                    val fraction = ((chartTime - dayStart).toDouble() / 86_400_000.0).coerceIn(0.0, 1.0)
+                samples.sortedBy { it.first.chartAtMs }.forEachIndexed { index, (saved, value) ->
+                    val fraction = ((saved.chartAtMs - dayStart).toDouble() / 86_400_000.0).coerceIn(0.0, 1.0)
                     val x = left + (right - left) * fraction.toFloat()
                     val y = bottom - ((value - low) / (high - low) * (bottom - top)).toFloat()
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)

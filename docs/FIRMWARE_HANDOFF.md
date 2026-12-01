@@ -13,6 +13,11 @@
   sends live values from successful SD readback. An unreadable meter
   produces a fault summary. A damaged tail leaves the verified records
   available for readback and stops new writes.
+- The reliability build retries transient mount and write failures at
+  five-second intervals once history playback is idle. It preserves damaged
+  files for inspection. During replay it reports unreadable sequences as
+  `HISTORY_GAP` and continues through the rest of the requested range.
+  Verify card removal, reinsertion, and a corrupt record with a spare SD card.
 - Keep the relay disconnected during initial metering verification.
   Add `SEM_RELAY_GPIO` and `SEM_RELAY_ACTIVE_LEVEL` only for the verified
   relay fixture. The software initializes the output OFF and holds the last

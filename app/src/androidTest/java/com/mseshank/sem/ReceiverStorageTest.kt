@@ -21,6 +21,67 @@ class ReceiverStorageTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun record() = SimulatedReadingSource().sample(1, "test-session")
 
+    @Test fun energyChartRetainsPeakAndEstimatesOnlySameBoot() = runBlocking {
+        val name = "peak-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                val start = 1_800_000_000_000L
+                val base = record().copy(id = record().id.copy(logId = "sd-energy-peak"))
+                fun energy(sequence: Long, boot: String, uptime: Long, watts: Double, measured: Long?) =
+                    base.copy(id = base.id.copy(sequence = sequence), bootId = boot, uptimeMs = uptime,
+                        metrics = listOf(Metric("pzem-01", "active_power", watts, "W")), measuredAtMs = measured,
+                        timeQuality = if (measured == null) TimeQuality.UNKNOWN else TimeQuality.PHONE_SYNCHRONISED)
+                val early = energy(2, "same-boot", 2_000, 60.0, null)
+                store.save(energy(1, "other-boot", 1_000, 900.0, null))
+                store.save(early)
+                store.save(energy(3, "same-boot", 3_000, 0.0, start + 3_000))
+                store.save(energy(4, "same-boot", 4_000, 0.0, start + 4_000))
+                val chart = store.chartDay(null, RecordOrigin.SIMULATION, start, start + 900_000)
+                assertEquals(60.0, chart.maxOf { it.record.metrics.single().value }, 0.0)
+                assertEquals(start + 2_000, chart.first().estimatedAtMs)
+                assertEquals(early, store.find(early.id)?.record)
+                assertEquals(start + 2_000, store.firstSavedAt(null, RecordOrigin.SIMULATION))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun historySkipsDamagedSequenceAndFiltersBeforePaginationAndExport() = runBlocking {
+        val name = "filtered-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                val base = record()
+                for (sequence in 1L..6L) {
+                    if (sequence == 2L || sequence == 4L) continue
+                    val metric = if (sequence < 4) Metric("meter", "voltage", 230.0, "V")
+                        else Metric("meter", "current", 0.2, "A")
+                    store.save(base.copy(id = base.id.copy(sequence = sequence), metrics = listOf(metric)))
+                }
+                val summary = com.mseshank.sem.protocol.LogSummary(base.id.nodeId, base.id.logId, 1, 6, "ready", "ok")
+                assertEquals(listOf(com.mseshank.sem.protocol.SequenceRange(4, 4)),
+                    store.missing(summary, RecordOrigin.SIMULATION, setOf(2)))
+                val history = store.snapshot(origin = RecordOrigin.SIMULATION, limit = 1, metric = "voltage")
+                assertEquals(2, history.count)
+                assertEquals(3L, history.recent.single().record.id.sequence)
+                val bytes = java.io.ByteArrayOutputStream()
+                store.exportXlsx(bytes, null, RecordOrigin.SIMULATION, "voltage", sheetRowLimit = 2)
+                val entries = mutableMapOf<String, String>()
+                java.util.zip.ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+                for (sheet in 1..2) {
+                    val xml = checkNotNull(entries["xl/worksheets/sheet$sheet.xml"])
+                    assertTrue(xml.contains(">voltage<"))
+                    assertFalse(xml.contains(">current<"))
+                    assertEquals(2, Regex("<row ").findAll(xml).count())
+                }
+                assertTrue(entries.getValue("xl/workbook.xml").contains("Readings 2"))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun recoveredEnergyIsChartedByMeasurementTimeOnly() = runBlocking {
         val name = "energy-chart-${UUID.randomUUID()}.db"
         try {

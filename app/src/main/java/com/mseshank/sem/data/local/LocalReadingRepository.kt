@@ -17,7 +17,9 @@ import com.mseshank.sem.protocol.LogSummary
 import com.mseshank.sem.protocol.MissingRanges
 import com.mseshank.sem.protocol.SequenceRange
 
-data class SavedReading(val record: SensorRecord, val savedAtMs: Long)
+data class SavedReading(val record: SensorRecord, val savedAtMs: Long, val estimatedAtMs: Long? = null) {
+    val chartAtMs get() = record.measuredAtMs ?: estimatedAtMs ?: savedAtMs
+}
 data class ReadingSnapshot(val count: Int, val recent: List<SavedReading>)
 enum class SaveResult { INSERTED, DUPLICATE, CONFLICT }
 
@@ -39,6 +41,21 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
                 db.insertOrThrow("sensor_records", null, record.values())
                 SaveResult.INSERTED
             }
+            val measured = record.measuredAtMs
+            if (result != SaveResult.CONFLICT && measured != null &&
+                record.timeQuality == TimeQuality.PHONE_SYNCHRONISED && record.id.logId.startsWith("sd-energy-")) {
+                val key = arrayOf(record.id.nodeId, record.id.logId, record.bootId, record.origin.name)
+                val sequence = record.id.sequence
+                db.execSQL(
+                    "INSERT OR IGNORE INTO boot_clock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(*key, sequence, record.uptimeMs, measured),
+                )
+                db.execSQL(
+                    "UPDATE boot_clock SET sequence = ?, uptime_ms = ?, measured_at_ms = ? " +
+                        "WHERE node_id = ? AND log_id = ? AND boot_id = ? AND origin = ? AND sequence > ?",
+                    arrayOf<Any>(sequence, record.uptimeMs, measured, *key, sequence),
+                )
+            }
             db.setTransactionSuccessful()
             result
         } finally {
@@ -46,10 +63,10 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
         }
     }
 
-    suspend fun snapshot(nodeId: String? = null, origin: RecordOrigin? = null, limit: Int = 20, offset: Int = 0): ReadingSnapshot = withContext(Dispatchers.IO) {
+    suspend fun snapshot(nodeId: String? = null, origin: RecordOrigin? = null, limit: Int = 20, offset: Int = 0, metric: String? = null): ReadingSnapshot = withContext(Dispatchers.IO) {
         require(limit in 1..200 && offset >= 0)
         val db = helper.readableDatabase
-        val (where, args) = selection(nodeId, origin)
+        val (where, args) = selection(nodeId, origin, metric)
         val count = db.rawQuery("SELECT COUNT(*) FROM sensor_records$where", args).use { it.moveToFirst(); it.getInt(0) }
         val recent = db.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid DESC LIMIT ? OFFSET ?", args + arrayOf(limit.toString(), offset.toString())).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.savedReading()) }
@@ -65,105 +82,201 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
 
     suspend fun firstSavedAt(nodeId: String?, origin: RecordOrigin): Long? = withContext(Dispatchers.IO) {
         val (where, args) = selection(nodeId, origin)
-        helper.readableDatabase.rawQuery("SELECT MIN(COALESCE(measured_at_ms, saved_at_ms)) FROM sensor_records$where", args).use { cursor ->
+        helper.readableDatabase.rawQuery(
+            "SELECT COALESCE(MIN(CASE WHEN log_id LIKE 'sd-energy-%' THEN COALESCE(measured_at_ms, estimated_at_ms) " +
+                "ELSE COALESCE(measured_at_ms, saved_at_ms) END), MIN(saved_at_ms)) FROM ($recordsWithClock)$where",
+            args,
+        ).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
         }
     }
 
-    /** One representative record per 15-minute bucket keeps a full day readable and bounded. */
+    /** Keep the latest sample and measured extrema per electrical metric and interval. */
     suspend fun chartDay(nodeId: String?, origin: RecordOrigin, startMs: Long, endMs: Long): List<SavedReading> = withContext(Dispatchers.IO) {
-        // Legacy environmental data was charted by phone save time. Electrical data
-        // requires acquisition time because it can arrive days later during recovery.
-        val chartTime = "CASE WHEN log_id LIKE 'sd-energy-%' THEN measured_at_ms ELSE COALESCE(measured_at_ms, saved_at_ms) END"
-        val conditions = mutableListOf("origin = ?", "($chartTime) >= CAST(? AS INTEGER)", "($chartTime) < CAST(? AS INTEGER)")
-        val args = mutableListOf(origin.name, startMs.toString(), endMs.toString())
-        if (nodeId != null) { conditions += "node_id = ?"; args += nodeId }
-        val where = conditions.joinToString(" AND ")
-        helper.readableDatabase.rawQuery(
-            "SELECT * FROM sensor_records WHERE rowid IN (SELECT MAX(rowid) FROM sensor_records WHERE $where GROUP BY node_id, log_id, ($chartTime) / 900000) ORDER BY ($chartTime)",
-            args.toTypedArray(),
+        val (where, args) = selection(nodeId, origin)
+        val legacyTime = "COALESCE(measured_at_ms, saved_at_ms)"
+        val bounds = arrayOf(startMs.toString(), endMs.toString())
+        val db = helper.readableDatabase
+        val legacy = db.rawQuery(
+            "SELECT * FROM sensor_records WHERE rowid IN (SELECT MAX(rowid) FROM sensor_records$where " +
+                "AND log_id NOT LIKE 'sd-energy-%' AND $legacyTime >= CAST(? AS INTEGER) AND $legacyTime < CAST(? AS INTEGER) " +
+                "GROUP BY node_id, log_id, $legacyTime / 900000)",
+            args + bounds,
         ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.savedReading()) } }
+        data class Extremum(val value: Double, val reading: SavedReading)
+        data class Bucket(
+            var latest: SavedReading,
+            val lows: MutableMap<Pair<String, String>, Extremum> = mutableMapOf(),
+            val highs: MutableMap<Pair<String, String>, Extremum> = mutableMapOf(),
+        )
+        val buckets = mutableMapOf<Triple<String, String, Long>, Bucket>()
+        val energy = db.rawQuery(
+            "SELECT * FROM ($recordsWithClock)$where AND log_id LIKE 'sd-energy-%' " +
+                "AND COALESCE(measured_at_ms, estimated_at_ms) >= CAST(? AS INTEGER) " +
+                "AND COALESCE(measured_at_ms, estimated_at_ms) < CAST(? AS INTEGER)",
+            args + bounds,
+        )
+        energy.use { cursor ->
+            while (cursor.moveToNext()) {
+                val row = cursor.savedReading()
+                val id = row.record.id
+                val bucket = buckets.getOrPut(Triple(id.nodeId, id.logId, row.chartAtMs / 900_000)) { Bucket(row) }
+                if (row.chartAtMs >= bucket.latest.chartAtMs) bucket.latest = row
+                for (metric in row.record.metrics) {
+                    val key = metric.sensorId to metric.quantity
+                    if (bucket.lows[key]?.let { metric.value >= it.value } != true) bucket.lows[key] = Extremum(metric.value, row)
+                    if (bucket.highs[key]?.let { metric.value <= it.value } != true) bucket.highs[key] = Extremum(metric.value, row)
+                }
+            }
+        }
+        (legacy + buckets.values.flatMap { bucket ->
+            listOf(bucket.latest) + bucket.lows.values.map { it.reading } + bucket.highs.values.map { it.reading }
+        }).distinctBy { it.record.id }.sortedBy { it.chartAtMs }
     }
 
-    suspend fun missing(summary: LogSummary, origin: RecordOrigin): List<SequenceRange> = withContext(Dispatchers.IO) {
+    // Estimate only before the first synchronised record of the same boot.
+    // Persisted sensor measurements and their duplicate checks stay immutable.
+    private val recordsWithClock = """
+        SELECT r.*, CASE WHEN r.measured_at_ms IS NULL AND r.sequence < b.sequence
+            AND b.uptime_ms - r.uptime_ms BETWEEN 0 AND 86400000
+            THEN b.measured_at_ms - (b.uptime_ms - r.uptime_ms) END AS estimated_at_ms
+        FROM sensor_records r LEFT JOIN boot_clock b ON
+          r.node_id = b.node_id AND r.log_id = b.log_id AND r.boot_id = b.boot_id AND r.origin = b.origin
+    """.trimIndent()
+
+    suspend fun missing(summary: LogSummary, origin: RecordOrigin, unavailable: Set<Long> = emptySet()): List<SequenceRange> = withContext(Dispatchers.IO) {
         if (summary.lastSequence == null || !summary.historyReadable) return@withContext emptyList()
         helper.readableDatabase.rawQuery(
             "SELECT sequence FROM sensor_records WHERE node_id = ? AND log_id = ? AND origin = ? AND sequence BETWEEN ? AND ? ORDER BY sequence",
             arrayOf(summary.nodeId, summary.logId, origin.name, summary.firstSequence.toString(), summary.lastSequence.toString()),
         ).use { cursor ->
-            MissingRanges.find(sequence { while (cursor.moveToNext()) yield(cursor.getLong(0)) }, summary.firstSequence, summary.lastSequence)
-        }
-    }
-
-    /** Streaming export avoids loading a long-running logger's whole history into memory. */
-    suspend fun exportCsv(output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin) = withContext(Dispatchers.IO) {
-        output.bufferedWriter(Charsets.UTF_8).use { writer ->
-            writer.appendLine("node_id,log_id,sequence,boot_id,uptime_ms,origin,sd_status,sensor_time_ms,time_quality,phone_saved_ms,sensor_id,quantity,value,unit")
-            val (where, args) = selection(nodeId, origin)
-            helper.readableDatabase.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid", args).use { cursor ->
+            val skipped = unavailable.sorted().iterator()
+            MissingRanges.find(sequence {
+                var gap = if (skipped.hasNext()) skipped.next() else null
                 while (cursor.moveToNext()) {
-                    val saved = cursor.savedReading()
-                    val r = saved.record
-                    r.metrics.forEach { metric ->
-                        val fields = listOf(r.id.nodeId, r.id.logId, r.id.sequence, r.bootId, r.uptimeMs, r.origin, r.storageStatus,
-                            r.measuredAtMs ?: "", r.timeQuality, saved.savedAtMs, metric.sensorId, metric.quantity, metric.value, metric.unit)
-                        // Quote every field and neutralise spreadsheet formula prefixes in textual values.
-                        writer.appendLine(fields.joinToString(",") { field ->
-                            val text = field.toString().let { if (field is String && it.trimStart().firstOrNull() in listOf('=', '+', '-', '@')) "'$it" else it }
-                            "\"${text.replace("\"", "\"\"")}\""
-                        })
+                    val saved = cursor.getLong(0)
+                    while (gap != null && gap < saved) {
+                        yield(gap)
+                        gap = if (skipped.hasNext()) skipped.next() else null
                     }
+                    yield(saved)
                 }
-            }
+                while (gap != null) {
+                    yield(gap)
+                    gap = if (skipped.hasNext()) skipped.next() else null
+                }
+            }, summary.firstSequence, summary.lastSequence)
         }
     }
 
-    /** Writes a dependency-free OOXML workbook so the app can export without a large spreadsheet library. */
-    suspend fun exportXlsx(output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin) = withContext(Dispatchers.IO) {
-        val zip = ZipOutputStream(output.buffered())
-        fun entry(name: String, body: String) {
-            zip.putNextEntry(ZipEntry(name)); zip.write(body.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-        }
-        fun esc(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
-        fun cell(value: Any?): String {
-            val text = value?.toString() ?: ""
-            return if (value is Number) "<c t=\"n\"><v>$text</v></c>" else "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(text)}</t></is></c>"
-        }
-        entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")
-        entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
-        entry("xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
-        entry("xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Readings\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")
-        val headers = listOf("node_id", "log_id", "sequence", "boot_id", "uptime_ms", "origin", "sd_status", "sensor_time_ms", "time_quality", "phone_saved_ms", "sensor_id", "quantity", "value", "unit")
-        val rows = StringBuilder().append("<row r=\"1\">").append(headers.joinToString("") { cell(it) }).append("</row>")
-        val (where, args) = selection(nodeId, origin)
+    private val exportHeaders = listOf("node_id", "log_id", "sequence", "boot_id", "uptime_ms", "origin",
+        "sd_status", "sensor_time_ms", "time_quality", "phone_saved_ms", "sensor_id", "quantity", "value", "unit")
+
+    private fun forEachExportRow(nodeId: String?, origin: RecordOrigin, metric: String?, write: (List<Any?>) -> Unit) {
+        val (where, args) = selection(nodeId, origin, metric)
         helper.readableDatabase.rawQuery("SELECT * FROM sensor_records$where ORDER BY rowid", args).use { cursor ->
-            var row = 2
             while (cursor.moveToNext()) {
-                val saved = cursor.savedReading(); val r = saved.record
-                saved.record.metrics.forEach { metric ->
-                    val fields = listOf<Any?>(r.id.nodeId, r.id.logId, r.id.sequence, r.bootId, r.uptimeMs, r.origin, r.storageStatus,
-                        r.measuredAtMs, r.timeQuality, saved.savedAtMs, metric.sensorId, metric.quantity, metric.value, metric.unit)
-                    rows.append("<row r=\"$row\">").append(fields.joinToString("") { cell(it) }).append("</row>"); row++
+                val saved = cursor.savedReading()
+                val record = saved.record
+                for (value in record.metrics) {
+                    if (metric != null && !value.quantity.equals(metric, ignoreCase = true)) continue
+                    write(listOf(record.id.nodeId, record.id.logId, record.id.sequence, record.bootId, record.uptimeMs,
+                        record.origin, record.storageStatus, record.measuredAtMs, record.timeQuality, saved.savedAtMs,
+                        value.sensorId, value.quantity, value.value, value.unit))
                 }
             }
         }
-        entry("xl/worksheets/sheet1.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>$rows</sheetData></worksheet>")
-        zip.finish(); zip.close()
     }
 
-    private fun selection(nodeId: String?, origin: RecordOrigin?): Pair<String, Array<String>> {
+    suspend fun exportCsv(output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin, metric: String? = null) = withContext(Dispatchers.IO) {
+        output.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.appendLine(exportHeaders.joinToString(","))
+            forEachExportRow(nodeId, origin, metric) { fields ->
+                writer.appendLine(fields.joinToString(",") { field ->
+                    val raw = field?.toString().orEmpty()
+                    val text = if (field is String && raw.trimStart().firstOrNull() in listOf('=', '+', '-', '@')) "'$raw" else raw
+                    "\"${text.replace("\"", "\"\"")}\""
+                })
+            }
+        }
+    }
+
+    internal suspend fun exportXlsx(
+        output: java.io.OutputStream, nodeId: String?, origin: RecordOrigin, metric: String? = null,
+        sheetRowLimit: Int = 1_048_576,
+    ) = withContext(Dispatchers.IO) {
+        require(sheetRowLimit in 2..1_048_576)
+        ZipOutputStream(output.buffered()).use { zip ->
+            val writer = zip.bufferedWriter(Charsets.UTF_8)
+            val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            val sheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+            val packageRels = "http://schemas.openxmlformats.org/package/2006/relationships"
+            val documentRels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            val contentTypes = "http://schemas.openxmlformats.org/package/2006/content-types"
+            fun endEntry() { writer.flush(); zip.closeEntry() }
+            fun entry(name: String, body: String) {
+                zip.putNextEntry(ZipEntry(name))
+                writer.write(xml + body)
+                endEntry()
+            }
+            fun cell(value: Any?): String {
+                if (value is Number) return "<c t=\"n\"><v>$value</v></c>"
+                val text = value?.toString().orEmpty().filter { it >= ' ' || it in listOf('\t', '\n', '\r') }
+                    .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                return "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">$text</t></is></c>"
+            }
+            var sheet = 0
+            var row = 0
+            fun writeRow(fields: List<Any?>) {
+                writer.write("<row r=\"${++row}\">")
+                for (value in fields) writer.write(cell(value))
+                writer.write("</row>")
+            }
+            fun openSheet() {
+                zip.putNextEntry(ZipEntry("xl/worksheets/sheet${++sheet}.xml"))
+                row = 0
+                writer.write("$xml<worksheet xmlns=\"$sheetNs\"><sheetData>")
+                writeRow(exportHeaders)
+            }
+            fun closeSheet() { writer.write("</sheetData></worksheet>"); endEntry() }
+            openSheet()
+            forEachExportRow(nodeId, origin, metric) { fields ->
+                if (row == sheetRowLimit) { closeSheet(); openSheet() }
+                writeRow(fields)
+            }
+            closeSheet()
+            val ids = 1..sheet
+            val worksheets = ids.joinToString("") {
+                "<Override PartName=\"/xl/worksheets/sheet$it.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            }
+            entry("[Content_Types].xml", "<Types xmlns=\"$contentTypes\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>$worksheets</Types>")
+            entry("_rels/.rels", "<Relationships xmlns=\"$packageRels\"><Relationship Id=\"rId1\" Type=\"$documentRels/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
+            val links = ids.joinToString("") { "<Relationship Id=\"rId$it\" Type=\"$documentRels/worksheet\" Target=\"worksheets/sheet$it.xml\"/>" }
+            entry("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"$packageRels\">$links</Relationships>")
+            val names = ids.joinToString("") { "<sheet name=\"Readings $it\" sheetId=\"$it\" r:id=\"rId$it\"/>" }
+            entry("xl/workbook.xml", "<workbook xmlns=\"$sheetNs\" xmlns:r=\"$documentRels\"><sheets>$names</sheets></workbook>")
+        }
+    }
+
+    private fun selection(nodeId: String?, origin: RecordOrigin?, metric: String? = null): Pair<String, Array<String>> {
         val conditions = mutableListOf<String>()
         val args = mutableListOf<String>()
         if (nodeId != null) { conditions += "node_id = ?"; args += nodeId }
         if (origin != null) { conditions += "origin = ?"; args += origin.name }
+        if (metric != null) {
+            conditions += "instr(lower(metrics_json), ?) > 0"
+            args += "\"quantity\":" + JSONObject.quote(metric.lowercase(java.util.Locale.ROOT))
+        }
         return (if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")) to args.toTypedArray()
     }
 
     override fun close() = helper.close()
 
     suspend fun find(id: RecordId): SavedReading? = withContext(Dispatchers.IO) {
-        helper.readableDatabase.query("sensor_records", null, "node_id = ? AND log_id = ? AND sequence = ?",
-            arrayOf(id.nodeId, id.logId, id.sequence.toString()), null, null, null).use { cursor ->
+        helper.readableDatabase.rawQuery(
+            "SELECT * FROM ($recordsWithClock) WHERE node_id = ? AND log_id = ? AND sequence = ?",
+            arrayOf(id.nodeId, id.logId, id.sequence.toString()),
+        ).use { cursor ->
             if (cursor.moveToFirst()) cursor.savedReading() else null
         }
     }
@@ -195,10 +308,12 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
             },
             RecordOrigin.valueOf(text("origin")), StorageStatus.valueOf(text("storage_status")),
             TimeQuality.valueOf(text("time_quality")),
-        ), long("saved_at_ms"))
+        ), long("saved_at_ms"), getColumnIndex("estimated_at_ms").let { index ->
+            if (index < 0 || isNull(index)) null else getLong(index)
+        })
     }
 
-    private class StoreHelper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 2) {
+    private class StoreHelper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 3) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("""
                 CREATE TABLE sensor_records (
@@ -209,12 +324,32 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
                     PRIMARY KEY(node_id, log_id, sequence)
                 )
             """.trimIndent())
+            createBootClock(db)
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
                 // Preserve Version 0.2 demo records when adding measurement-time quality.
                 db.execSQL("ALTER TABLE sensor_records ADD COLUMN time_quality TEXT NOT NULL DEFAULT 'UNKNOWN'")
             }
+            if (oldVersion < 3) {
+                createBootClock(db)
+                db.execSQL("""
+                    INSERT OR IGNORE INTO boot_clock
+                    SELECT node_id, log_id, boot_id, origin, sequence, uptime_ms, measured_at_ms
+                    FROM sensor_records WHERE time_quality = 'PHONE_SYNCHRONISED'
+                      AND measured_at_ms IS NOT NULL AND log_id LIKE 'sd-energy-%'
+                    ORDER BY sequence
+                """.trimIndent())
+            }
+        }
+        private fun createBootClock(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE boot_clock (
+                    node_id TEXT NOT NULL, log_id TEXT NOT NULL, boot_id TEXT NOT NULL, origin TEXT NOT NULL,
+                    sequence INTEGER NOT NULL, uptime_ms INTEGER NOT NULL, measured_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY(node_id, log_id, boot_id, origin)
+                )
+            """.trimIndent())
         }
     }
 }

@@ -26,6 +26,7 @@ data class SemState(
     val nodes: List<String> = emptyList(), val selectedNode: String? = null,
     val recent: List<SavedReading> = emptyList(), val savedCount: Int = 0,
     val liveLatest: SavedReading? = null, val latest: SavedReading? = null,
+    val liveFresh: Boolean = false, val historyMetric: String? = null,
     val page: Int = 0, val duplicates: Int = 0, val rejected: Int = 0,
     val recovered: Int = 0,
     val message: String = "Loading saved readings…",
@@ -53,8 +54,14 @@ class SemSession(private val application: Application) {
     private var pending: Pair<LogSummary, SequenceRange>? = null
     private val attempts = mutableMapOf<Triple<String, String, SequenceRange>, Int>()
     private val blocked = mutableSetOf<Pair<String, String>>()
+    private val historyGaps = mutableMapOf<Pair<String, String>, MutableSet<Long>>()
     private var recoveryTimer: Job? = null
-    private var refreshToken = 0L
+    private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
+    private var refreshRevision = 0L
+    private var chartRefreshedAt = -10_000L
+    private var chartDirty = false
+    private var deferredChartRefresh: Job? = null
+    private var liveAt = -10_000L
     private var frameTicker: Job? = null
     private val liveByNode = mutableMapOf<String, SavedReading>()
     private var relaySession: String? = null
@@ -84,16 +91,35 @@ class SemSession(private val application: Application) {
             catch (error: CancellationException) { throw error }
             catch (error: Exception) { reject("Invalid message: ${error.message?.take(120) ?: "unknown fields"}") }
         } }
-        refresh("Saved readings restored from this phone")
+        sessionScope.launch {
+            for (request in refreshRequests) {
+                refreshFromStorage()
+                delay(500)
+            }
+        }
+        refresh()
     }
 
     fun selectNode(nodeId: String?) {
-        mutableState.update { it.copy(selectedNode = nodeId, page = 0, chartDayStartMs = null, chartReadings = emptyList(), liveLatest = if (nodeId == null) liveByNode.values.maxByOrNull { row -> row.savedAtMs } else liveByNode[nodeId]) }
+        refreshRevision++
+        chartRefreshedAt = -10_000L
+        val live = if (nodeId == null) liveByNode.values.maxByOrNull { row -> row.savedAtMs } else liveByNode[nodeId]
+        mutableState.update { it.copy(selectedNode = nodeId, page = 0, latest = null, chartDayStartMs = null,
+            chartReadings = emptyList(), liveLatest = live, liveFresh = live != null && SystemClock.elapsedRealtime() - liveAt < 5000) }
         refresh()
     }
     fun selectChartDay(dayStartMs: Long) {
+        refreshRevision++
+        chartRefreshedAt = -10_000L
         mutableState.update { it.copy(chartDayStartMs = dayStartMs, chartLoading = true) }
-        refreshChartDay()
+        refresh()
+    }
+
+    fun selectHistoryMetric(metric: String?) {
+        if (state.value.historyMetric == metric && state.value.page == 0) return
+        refreshRevision++
+        mutableState.update { it.copy(historyMetric = metric, page = 0, recent = emptyList(), savedCount = 0, loading = true) }
+        refresh()
     }
 
     fun switchRelay(on: Boolean) {
@@ -103,17 +129,23 @@ class SemSession(private val application: Application) {
         if (!before.ble.ready || relay.pending || relay.applied == null ||
             (before.selectedNode != null && relay.nodeId != before.selectedNode)) return
         val id = ++relayCommand
-        if (!ble.send(RecoveryProtocol.relaySet(relay.nodeId, session, id, on), requireIdle = true)) {
-            mutableState.update { it.copy(relay = relay.copy(detail = "Bluetooth is busy. Tap again in a moment.")) }
-            return
-        }
+        val epoch = generation
         clearLoad()
         mutableState.update { it.copy(relay = relay.copy(pending = true, loadDetected = null, detail = null)) }
         relayTimeout?.cancel()
-        relayTimeout = sessionScope.launch {
-            delay(5_000)
-            mutableState.update { it.copy(relay = relay.copy(applied = null)) }
-            refreshRelay()
+        val sent = ble.send(RecoveryProtocol.relaySet(relay.nodeId, session, id, on), requireIdle = true) {
+            // The end of the frame has reached GATT. Start waiting for the
+            // application reply only now, and never send the command again.
+            if (generation == epoch && relayCommand == id && state.value.relay?.pending == true) {
+                relayTimeout = sessionScope.launch {
+                    delay(5_000)
+                    mutableState.update { it.copy(relay = relay.copy(applied = null, loadDetected = null)) }
+                    refreshRelay()
+                }
+            }
+        }
+        if (!sent && generation == epoch) {
+            mutableState.update { it.copy(relay = relay.copy(loadDetected = null, detail = "Bluetooth is busy. Tap again in a moment.")) }
         }
     }
 
@@ -152,7 +184,11 @@ class SemSession(private val application: Application) {
             clearLoad()
         }
     }
-    fun nextPage(delta: Int) { mutableState.update { it.copy(page = (it.page + delta).coerceAtLeast(0)) }; refresh() }
+    fun nextPage(delta: Int) {
+        refreshRevision++
+        mutableState.update { it.copy(page = (it.page + delta).coerceAtLeast(0), loading = true) }
+        refresh()
+    }
     fun scan() { ble.scan() }
     fun connect(address: String) { ble.connect(address) }
     fun disconnect() { ble.disconnect() }
@@ -167,7 +203,7 @@ class SemSession(private val application: Application) {
         mutableState.update { it.copy(message = message) }
     }
     fun recover() {
-        attempts.clear(); blocked.clear(); pending = null; recoveryTimer?.cancel()
+        attempts.clear(); blocked.clear(); historyGaps.clear(); pending = null; recoveryTimer?.cancel()
         if (!send(RecoveryProtocol.hello())) mutableState.update { it.copy(recovery = "Connect to a node first") }
     }
 
@@ -176,7 +212,7 @@ class SemSession(private val application: Application) {
         sessionScope.launch {
             try {
                 val output = application.contentResolver.openOutputStream(uri, "wt") ?: error("No document output")
-                repository.exportCsv(output, snapshot.selectedNode, RecordOrigin.HARDWARE)
+                repository.exportCsv(output, snapshot.selectedNode, RecordOrigin.HARDWARE, snapshot.historyMetric)
                 mutableState.update { it.copy(message = "CSV exported") }; note("CSV exported for selected node filter")
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { mutableState.update { it.copy(message = "Export failed. Choose a writable document location and retry.") }; note("Export failed") }
@@ -188,7 +224,7 @@ class SemSession(private val application: Application) {
         sessionScope.launch {
             try {
                 val output = application.contentResolver.openOutputStream(uri, "wt") ?: error("No document output")
-                repository.exportXlsx(output, snapshot.selectedNode, RecordOrigin.HARDWARE)
+                repository.exportXlsx(output, snapshot.selectedNode, RecordOrigin.HARDWARE, snapshot.historyMetric)
                 mutableState.update { it.copy(message = "Excel exported") }; note("Excel workbook exported for selected node filter")
             } catch (error: CancellationException) { throw error }
             catch (_: Exception) { mutableState.update { it.copy(message = "Export failed. Choose a writable document location and retry.") }; note("Excel export failed") }
@@ -209,6 +245,8 @@ class SemSession(private val application: Application) {
         if (frameTicker?.isActive == true) return
         frameTicker = sessionScope.launch { while (isActive) {
             delay(1_000); assembler.expire(SystemClock.elapsedRealtime())?.let { reject(it.reason) }
+            if (state.value.liveFresh && SystemClock.elapsedRealtime() - liveAt >= 5000)
+                mutableState.update { it.copy(liveFresh = false) }
         } }
     }
 
@@ -242,12 +280,27 @@ class SemSession(private val application: Application) {
                 if (input.generation != generation) return
                 if ((summary.sdStatus != "ready" || summary.sensorStatus == "error") &&
                     summary.logId == loadCheck?.logId) clearLoad()
-                mutableState.update { it.copy(summaries = it.summaries + ((summary.nodeId to summary.logId) to summary)) }
+                mutableState.update {
+                    val preceding = if (summary.profile == "energy" && summary.logId != "sd-unavailable")
+                        it.summaries - (summary.nodeId to "sd-unavailable") else it.summaries
+                    it.copy(summaries = preceding + ((summary.nodeId to summary.logId) to summary))
+                }
                 if (!summary.historyReadable && pending?.first?.let { it.nodeId == summary.nodeId && it.logId == summary.logId } == true) {
                     pending = null; recoveryTimer?.cancel()
                 }
                 note("${summary.nodeId}: SD ${summary.sdStatus}, sensor ${summary.sensorStatus} (device report)")
                 recoverNext()
+            }
+            "HISTORY_GAP" -> {
+                require(json.getInt("protocolVersion") == 1)
+                val current = pending ?: return
+                val key = json.getString("nodeId") to json.getString("logId")
+                val sequence = json.getLong("sequence")
+                if (key == (current.first.nodeId to current.first.logId) && sequence in current.second.first..current.second.last) {
+                    historyGaps.getOrPut(key, ::mutableSetOf).add(sequence)
+                    note("SD record $sequence could not be read. Recovering the remaining records.")
+                    armRecoveryTimeout(generation)
+                }
             }
             "HISTORY_END" -> {
                 require(json.getInt("protocolVersion") == 1)
@@ -270,6 +323,7 @@ class SemSession(private val application: Application) {
                         if (input.generation != generation) return
                         if (type == "HISTORY_RECORD") mutableState.update { it.copy(recovered = it.recovered + 1) }
                         mutableState.update { it.copy(message = "Sensor record saved on this phone") }
+                        chartDirty = true
                         refresh()
                         send(RecoveryProtocol.ack(record.id))
                         if (type == "HISTORY_RECORD") historyProgress(record.id)
@@ -298,8 +352,8 @@ class SemSession(private val application: Application) {
             if (!summary.historyReadable || summary.lastSequence == null) continue
             val logKey = summary.nodeId to summary.logId
             if (logKey in blocked) continue
-            val range = repository.missing(summary, RecordOrigin.HARDWARE).firstOrNull() ?: continue
-            if (epoch != generation) return
+            val range = repository.missing(summary, RecordOrigin.HARDWARE, historyGaps[logKey]?.toSet().orEmpty()).firstOrNull() ?: continue
+            if (epoch != generation || pending != null) return
             val requestKey = Triple(summary.nodeId, summary.logId, range)
             val count = (attempts[requestKey] ?: 0) + 1
             if (count > 3) { blocked += logKey; note("Recovery stopped after 3 attempts for ${summary.nodeId}. Request recovery to retry."); continue }
@@ -312,6 +366,7 @@ class SemSession(private val application: Application) {
         }
         if (epoch == generation) mutableState.update { it.copy(recovery = when {
             blocked.isNotEmpty() -> "Some history is missing. Tap Request recovery to retry."
+            historyGaps.isNotEmpty() -> "${historyGaps.values.sumOf { gaps -> gaps.size }} SD records could not be read. Remaining available history recovered."
             it.summaries.values.any { summary -> summary.sdStatus != "ready" } -> "SD fault reported. Recovery checked available records."
             else -> "Available SD history is up to date"
         }) }
@@ -342,11 +397,13 @@ class SemSession(private val application: Application) {
         val old = liveByNode[id.nodeId]
         if (old == null || old.record.id.logId != id.logId || old.record.id.sequence <= id.sequence) {
             liveByNode[id.nodeId] = saved
-            if (state.value.selectedNode == null || state.value.selectedNode == id.nodeId) mutableState.update { it.copy(liveLatest = saved) }
+            liveAt = SystemClock.elapsedRealtime()
+            if (state.value.selectedNode == null || state.value.selectedNode == id.nodeId)
+                mutableState.update { it.copy(liveLatest = saved, liveFresh = true) }
         }
     }
     private fun resetSession() {
-        generation++; assembler.reset(); recoveryTimer?.cancel(); pending = null; attempts.clear(); blocked.clear()
+        generation++; assembler.reset(); recoveryTimer?.cancel(); pending = null; attempts.clear(); blocked.clear(); historyGaps.clear()
         liveByNode.clear()
         relayTimeout?.cancel()
         loadExpiry?.cancel()
@@ -354,44 +411,54 @@ class SemSession(private val application: Application) {
         relaySession = null
         relayCommand = 0
         relayQueryPending = false
-        mutableState.update { it.copy(summaries = emptyMap(), liveLatest = null, relay = null, recovery = "Waiting for a log summary") }
+        mutableState.update { it.copy(summaries = emptyMap(), liveLatest = null, liveFresh = false, relay = null, recovery = "Waiting for a log summary") }
     }
     private fun reject(reason: String) {
         mutableState.update { it.copy(rejected = it.rejected + 1, message = "Message rejected — incomplete or invalid data") }
         note(reason)
     }
     private fun note(text: String) { mutableState.update { it.copy(diagnostics = (listOf(Diagnostic(System.currentTimeMillis(), text)) + it.diagnostics).take(100)) } }
-    private fun refresh(message: String? = null) {
-        val token = ++refreshToken
-        val before = state.value
-        sessionScope.launch {
-            try {
-                val snapshot = repository.snapshot(before.selectedNode, RecordOrigin.HARDWARE, 50, before.page * 50)
-                val nodes = repository.nodes(RecordOrigin.HARDWARE)
-                val first = repository.firstSavedAt(before.selectedNode, RecordOrigin.HARDWARE)
-                val dayStart = before.chartDayStartMs ?: first?.let(::startOfDay)
-                val chart = if (dayStart == null) emptyList() else repository.chartDay(before.selectedNode, RecordOrigin.HARDWARE, dayStart, dayStart + 86_400_000)
-                if (token != refreshToken || before.selectedNode != state.value.selectedNode) return@launch
-                mutableState.update { it.copy(loading = false, recent = snapshot.recent, savedCount = snapshot.count, nodes = nodes,
-                    latest = if (before.page == 0) snapshot.recent.firstOrNull() else it.latest, message = message ?: it.message,
-                    firstReadingAtMs = first, chartDayStartMs = dayStart, chartReadings = chart, chartLoading = false) }
-            } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { mutableState.update { it.copy(loading = false, message = "Could not load phone storage. Close and reopen SEM to retry.") }; note("Storage read failed") }
-        }
-    }
+    private fun refresh() { refreshRequests.trySend(Unit) }
 
-    private fun refreshChartDay() {
-        val token = ++refreshToken
+    private suspend fun refreshFromStorage() {
+        val revision = refreshRevision
         val before = state.value
-        val dayStart = before.chartDayStartMs ?: return
-        sessionScope.launch {
-            try {
-                val chart = repository.chartDay(before.selectedNode, RecordOrigin.HARDWARE, dayStart, dayStart + 86_400_000)
-                if (token == refreshToken && before.selectedNode == state.value.selectedNode && dayStart == state.value.chartDayStartMs) {
-                    mutableState.update { it.copy(chartReadings = chart, chartLoading = false) }
+        try {
+                val origin = RecordOrigin.HARDWARE
+                val snapshot = repository.snapshot(before.selectedNode, origin, 50, before.page * 50, before.historyMetric)
+                val latest = if (before.historyMetric == null && before.page == 0) snapshot.recent.firstOrNull()
+                    else repository.snapshot(before.selectedNode, origin, 1).recent.firstOrNull()
+                val now = SystemClock.elapsedRealtime()
+                val shouldRefreshChart = now - chartRefreshedAt >= 10_000
+                val nodes = if (shouldRefreshChart) repository.nodes(origin) else before.nodes
+                val first = if (shouldRefreshChart) repository.firstSavedAt(before.selectedNode, origin) else before.firstReadingAtMs
+                val dayStart = before.chartDayStartMs ?: first?.let(::startOfDay)
+                if (revision != refreshRevision) return
+                mutableState.update { it.copy(loading = false, recent = snapshot.recent, savedCount = snapshot.count,
+                    nodes = nodes, latest = latest, firstReadingAtMs = first, chartDayStartMs = dayStart) }
+                if (dayStart != null && shouldRefreshChart) {
+                    deferredChartRefresh?.cancel()
+                    chartDirty = false
+                    val end = Calendar.getInstance().apply { timeInMillis = dayStart; add(Calendar.DATE, 1) }.timeInMillis
+                    val chart = repository.chartDay(before.selectedNode, origin, dayStart, end)
+                    if (revision == refreshRevision) {
+                        chartRefreshedAt = now
+                        mutableState.update { it.copy(chartReadings = chart, chartLoading = false) }
+                    }
+                } else if (dayStart != null && chartDirty && deferredChartRefresh?.isActive != true) {
+                    // Replay can finish before the next refresh interval. Publish
+                    // its final chart even if no new live messages arrive.
+                    deferredChartRefresh = sessionScope.launch {
+                        delay((chartRefreshedAt + 10_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                        refresh()
+                    }
                 }
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { mutableState.update { it.copy(chartReadings = emptyList(), chartLoading = false) } }
+        } catch (error: CancellationException) { throw error }
+        catch (_: Exception) {
+            if (revision == refreshRevision) {
+                mutableState.update { it.copy(loading = false, chartLoading = false, message = "Could not load phone storage. Close and reopen SEM to retry.") }
+                note("Storage read failed")
+            }
         }
     }
 

@@ -1,0 +1,21 @@
+1 December 2026, 18:06 IST
+SEM 0.11.1 reliability changes
+
+1. Retry an unavailable SD card or failed append on a bounded interval. Validate the existing layout before writing again.
+2. Report unreadable SD sequences and continue recovery beyond them. Retain gap information on the phone for the current session.
+3. Start the relay acknowledgement timeout after the final GATT write. Query uncertain state without resending an ON/OFF command.
+4. Coalesce phone database refreshes and keep one read pipeline in flight. Refresh the day chart on a slower cadence than live telemetry.
+5. Preserve electrical minima and maxima per metric in each chart bucket.
+6. Stream Excel worksheet rows and start a new worksheet at the per-sheet row limit.
+7. Estimate recent pre-sync acquisition times using the first valid clock anchor for the same boot. Preserve raw acquisition fields and retain unanchored readings in History and exports.
+8. Apply the selected metric to history counts, pagination and CSV/Excel scope.
+9. Expire the live indication after five seconds without a fresh measurement.
+
+The temperature, metering-only and relay-enabled ESP32 profiles compiled.
+Android unit tests and lint passed, and all 11 storage instrumentation tests passed
+on the emulator. Installed version 0.11.1 on the iQOO, verified the existing 1,318
+records, and reconnected to SEM Energy Node with mains isolated.
+
+Physical
+fault injection, metering against a reference instrument and low-voltage relay
+acceptance require a supervised bench test. No ESP32 reset or flash was performed.
