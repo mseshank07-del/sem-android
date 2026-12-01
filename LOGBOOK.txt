@@ -350,3 +350,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 01 December 2026, 17:45 IST — Installed SEM 0.11.0 on the iQOO 13
 - Installed the preview APK as an upgrade and verified Android reports version code 13.
 - Connected to SEM Energy Node. Verified Meter unavailable in the electrical dashboard with mains isolated and observed 110 legacy readings recovered to History during the check.
+
+01 December 2026, 17:55 IST — Reviewed firmware and Android failure cases
+- Verified all 1,318 legacy readings appeared on the iQOO. Android unit test and lint tasks passed.
+- Reproduced the 15-minute chart losing a short 60 W load event. Logged storage, chart, export and relay issues for correction.
+- Details: LOG_FILES/2026-12-01_1755_sem_reliability_review.txt.

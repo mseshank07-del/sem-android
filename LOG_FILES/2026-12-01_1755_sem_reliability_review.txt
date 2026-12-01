@@ -1,0 +1,25 @@
+1 December 2026, 17:55 IST
+SEM 0.11.0 reliability review, source baseline c8d910f
+
+Evidence
+- Reviewed both production paths: ESP32-S3 acquisition, SD, BLE and relay; Android BLE, foreground service, framing, local storage, history, export and dashboard.
+- Android testDebugUnitTest and lintDebug completed successfully using current Gradle results.
+- iQOO reported SEM 0.11.0, Connected, Meter unavailable, and 1,318 readings copied from SD. The mains circuit was isolated.
+- The existing chart SQL returned only 0 W when a 60 W sample occurred between two 0 W samples in a single 15-minute bucket.
+
+Priority findings
+1. SD does not remount automatically. SemSdNode.cpp lines 271–294 and 415–421. A failed mount at startup or a later write/readback failure can leave acquisition working with no new storage until reboot. Add a controlled retry and verify valid existing records before resuming. Keep full/damaged media errors explicit.
+2. History replay hides good records after one unreadable record. SemSdNode.cpp lines 492–515. A fault at sequence n sets the reported end to n−1, even if later records still exist. A phone can complete recovery against the shortened range. Track the bad sequence separately and preserve the readable remainder.
+3. Relay write timeout can produce ambiguous control. SemSession.kt lines 99–123 and BleTransport.kt lines 205–223. A five-second UI deadline can expire while the last GATT write is still pending. Querying the result does not cancel a command already in flight. Also, a synchronous GATT refusal can reset the session inside writeNext while send still returns true. Define the send/ack deadline across the full frame, handle ambiguous completion explicitly, and verify dropped acknowledgements with a low-voltage load before enabling relay control.
+4. Recovery refreshes can outrun phone storage queries. SemSession.kt lines 265–275 and 364–379. Every saved record starts a count, recent page, node list, first date and chart query. The token discards stale results but leaves work running. Throttle refreshes, keep one read pipeline in flight, and verify a full-day backlog under concurrent live traffic.
+5. Daily chart drops brief load events. LocalReadingRepository.kt lines 74–85. A single highest insertion row per 15-minute bucket hides any earlier ON or peak in the same interval. Aggregate per metric using timestamps and retain power/current extrema. Preserve raw data for export.
+6. Excel builds all rows in memory and emits a single sheet. LocalReadingRepository.kt lines 121–151. Six metrics per second produce 1,555,201 worksheet rows including the header in three days, above Excel's 1,048,576-row per-sheet limit. Memory can run out sooner. Stream rows and split files or sheets with an explicit range.
+7. Missing acquisition time after an offline boot excludes real electrical readings from graphs. SemSdNode.cpp lines 249–252 and 352–355, LocalReadingRepository.kt lines 74–79. First Bluetooth contact sets the clock only for future samples. Present these earlier records as unsynchronised history, and address offline timing with a validated per-boot time anchor or a hardware clock if required.
+8. History applies the metric filter after pagination. SemScreen.kt lines 516–528 and LocalReadingRepository.kt lines 49–56. A page full of another sensor's readings displays an empty message even when matching records exist later. Apply the same filter to query, count and export scope.
+9. Latest values can look live after packets stop. SemScreen.kt lines 304–320 and SemSession.kt lines 339–346. The last live record is retained until session reset. If the link remains up but readings cease, the old number can still carry a Live label indefinitely. Compute freshness separately from Bluetooth connectivity and report the last acquisition time.
+
+Physical checks outstanding
+- Live PZEM voltage/current/frequency and comparison with a reference meter.
+- Physical SD removal, full card and power-loss recovery using a spare test card.
+- Relay-enabled build pairing, reset state, dropped and late acknowledgements, and low-voltage actuation.
+- No firmware was flashed and no relay output was operated during this audit.
