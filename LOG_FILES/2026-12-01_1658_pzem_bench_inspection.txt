@@ -1,0 +1,30 @@
+1 December 2026, 16:58 IST
+SEM PZEM and relay bench inspection
+
+Reviewed IMG_0172 through IMG_0193. The Mac enumerated the USB serial bridge
+at /dev/cu.usbmodem5B8F0660291. This verifies USB enumeration only.
+
+Bench acceptance failed visual inspection. IMG_0177, IMG_0185 and IMG_0193
+appear to show individual conductors inserted into a socket. IMG_0184 and
+IMG_0187 show exposed copper at terminal connections. Isolate the supply
+upstream and have a qualified lab supervisor prepare an enclosed fixture.
+
+The HW-316 relay has its JD-VCC jumper installed. The load is on M2 and the
+yellow relay signal appears to use IN2 and GPIO4. Confirm signal continuity,
+3.3 V compatibility and the de-energized contact state before testing.
+
+At the PZEM header, yellow is TX and orange is RX. IMG_0174 and IMG_0190
+appear to show yellow on IO18 and orange on IO17, with no separate UART
+level shifter visible in the overview. Treat ESP RX18 and TX17 as photo
+observations. Confirm end-to-end continuity and safe signal levels before
+choosing build settings. The prior diagram proposed RX16.
+
+The microSD power pin and SPI wiring appear consistent with the earlier
+3.3 V configuration and CS10, MOSI11, SCK12, MISO13.
+
+Next bench checks after isolation: verify the selected relay stays off during
+cold boot and reset using a low-voltage test load. In the corrected enclosed
+fixture, compare meter readings in both relay states and verify SD readback.
+The serial bridge was checked through USB enumeration. No reset, firmware
+upload, relay actuation, live metering or SD acceptance test was performed.
+Implementation is conditional on the hardware check requested by the user.
