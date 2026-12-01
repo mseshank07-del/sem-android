@@ -341,3 +341,8 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 - Added PZEM measurements, a versioned SD log, electrical history, and authenticated relay commands.
 - Firmware compilation and software checks are separate from the pending physical bench acceptance.
 - Details: LOG_FILES/2026-12-01_1713_energy_and_relay_implementation.txt.
+
+01 December 2026, 17:32 IST — Flashed and checked the energy node over USB
+- Backed up the existing application region, flashed the metering-only build and verified the write.
+- After reseating the microSD, Bluetooth reported both the energy and legacy logs ready.
+- Details: LOG_FILES/2026-12-01_1732_energy_node_usb_verification.txt.

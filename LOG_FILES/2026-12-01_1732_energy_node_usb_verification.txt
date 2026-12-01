@@ -1,0 +1,15 @@
+1 December 2026, 17:32 IST
+
+- Identified the ESP32-S3 and 16 MB flash through USB serial.
+- The faster backup attempts lost serial data. A 115200 baud read saved offsets
+  0x000000 through 0x14ffff locally. The flash backup stays outside the repository.
+- Compared the current and build partition tables. Flashed only the app0
+  partition at 0x10000 and verified the write hash. Used the metering-only build
+  with PZEM RX18/TX17 and SD CS10/MOSI11/SCK12/MISO13.
+- Connected to SEM Energy Node over BLE, sent HELLO, and checked response CRCs.
+- First response reported SD missing. After reseating the adapter and reconnecting
+  USB, the energy log reported ready and empty. The legacy log reported ready,
+  with last sequence 1318.
+- Relay control is disabled in this build. The meter reported an error with the
+  mains isolated, so live measurements and electrical SD record replay remain
+  pending on the supervised fixture.
