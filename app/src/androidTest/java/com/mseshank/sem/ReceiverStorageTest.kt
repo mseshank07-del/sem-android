@@ -21,6 +21,20 @@ class ReceiverStorageTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun record() = SimulatedReadingSource().sample(1, "test-session")
 
+    @Test fun chartDayUsesFirstDateAndBoundsDenseReadingsToFifteenMinuteBuckets() = runBlocking {
+        val name = "chart-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                store.save(record())
+                store.save(record().copy(id = record().id.copy(sequence = 2)))
+                val first = assertNotNull(store.firstSavedAt("demo-node-01", RecordOrigin.SIMULATION)) as Long
+                val day = store.chartDay("demo-node-01", RecordOrigin.SIMULATION, first - 1_000, first + 900_000)
+                assertEquals(1, day.size)
+                assertEquals(2, day.single().record.id.sequence)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun recoveryFindsPersistedHolesAndFilteredCsvEscapesText() = runBlocking {
         val name = "export-${UUID.randomUUID()}.db"
         try {

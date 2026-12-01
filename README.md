@@ -1,6 +1,6 @@
 # SEM Android
 
-Version **0.8.0** — Bluetooth monitoring and microSD history with the Plain 1C interface.
+Version **0.10.0** — Bluetooth monitoring and microSD history with the Plain 1C interface.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:
 
@@ -8,13 +8,13 @@ SEM is a new native Kotlin/Compose app, independent of the existing website. Its
 
 ## Included
 
-- Dashboard with generic sensor values, node selection, timestamps, source labels and trends.
+- Dashboard with generic sensor values, node selection, persistent navigation positions, date-selected full-day trends and metric-specific history.
 - Native BLE service-filtered scan, GATT connection, notification setup, sequential command writes, operation timeouts and up to three reconnect attempts per connection loss.
 - Android runtime permission handling, Bluetooth/settings guidance and foreground lifecycle control.
 - Bounded, checksummed message reassembly, timeout/corruption rejection and source-provenance safeguards.
 - Local SQLite storage, old-database migration, duplicate/conflict handling and restored history.
 - Missing-record requests using actual persisted gaps, acknowledgements after persistence, bounded retries and history/live separation.
-- Paginated SD history, node filtering and CSV export through Android's document picker.
+- Paginated SD history, node filtering, CSV export and Excel export through Android's document picker.
 - Session diagnostics for connections, rejected frames, duplicates and history recovery.
 - Light theme, accessible text/touch controls and an SEM launcher icon.
 
@@ -37,7 +37,7 @@ export JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-Local builds go under `app/build/outputs/apk/`. The [SEM Android 0.8.0 APK](artifacts/SEM-Android-0.8.0.apk) is the signed preview for sideloading. SDK paths, signing keys, credentials and routine build outputs stay out of Git.
+Local builds go under `app/build/outputs/apk/`. The [SEM Android 0.10.0 APK](artifacts/SEM-Android-0.10.0.apk) is the signed preview for sideloading. SDK paths, signing keys, credentials and routine build outputs stay out of Git.
 
 ## Plain 1C screenshots
 

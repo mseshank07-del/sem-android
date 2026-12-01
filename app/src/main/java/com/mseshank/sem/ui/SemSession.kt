@@ -14,6 +14,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
+import java.util.Calendar
 
 data class Diagnostic(val atMs: Long, val text: String)
 data class SemState(
@@ -26,6 +27,8 @@ data class SemState(
     val message: String = "Loading saved readings…",
     val recovery: String = "Waiting for a log summary",
     val summaries: Map<Pair<String, String>, LogSummary> = emptyMap(),
+    val chartDayStartMs: Long? = null, val firstReadingAtMs: Long? = null,
+    val chartReadings: List<SavedReading> = emptyList(), val chartLoading: Boolean = false,
     val ble: BleState = BleState(), val diagnostics: List<Diagnostic> = emptyList(),
 )
 
@@ -70,8 +73,12 @@ class SemSession(private val application: Application) {
     }
 
     fun selectNode(nodeId: String?) {
-        mutableState.update { it.copy(selectedNode = nodeId, page = 0, liveLatest = if (nodeId == null) liveByNode.values.maxByOrNull { row -> row.savedAtMs } else liveByNode[nodeId]) }
+        mutableState.update { it.copy(selectedNode = nodeId, page = 0, chartDayStartMs = null, chartReadings = emptyList(), liveLatest = if (nodeId == null) liveByNode.values.maxByOrNull { row -> row.savedAtMs } else liveByNode[nodeId]) }
         refresh()
+    }
+    fun selectChartDay(dayStartMs: Long) {
+        mutableState.update { it.copy(chartDayStartMs = dayStartMs, chartLoading = true) }
+        refreshChartDay()
     }
     fun nextPage(delta: Int) { mutableState.update { it.copy(page = (it.page + delta).coerceAtLeast(0)) }; refresh() }
     fun scan() { ble.scan() }
@@ -256,12 +263,35 @@ class SemSession(private val application: Application) {
             try {
                 val snapshot = repository.snapshot(before.selectedNode, RecordOrigin.HARDWARE, 50, before.page * 50)
                 val nodes = repository.nodes(RecordOrigin.HARDWARE)
+                val first = repository.firstSavedAt(before.selectedNode, RecordOrigin.HARDWARE)
+                val dayStart = before.chartDayStartMs ?: first?.let(::startOfDay)
+                val chart = if (dayStart == null) emptyList() else repository.chartDay(before.selectedNode, RecordOrigin.HARDWARE, dayStart, dayStart + 86_400_000)
                 if (token != refreshToken || before.selectedNode != state.value.selectedNode) return@launch
                 mutableState.update { it.copy(loading = false, recent = snapshot.recent, savedCount = snapshot.count, nodes = nodes,
-                    latest = if (before.page == 0) snapshot.recent.firstOrNull() else it.latest, message = message ?: it.message) }
+                    latest = if (before.page == 0) snapshot.recent.firstOrNull() else it.latest, message = message ?: it.message,
+                    firstReadingAtMs = first, chartDayStartMs = dayStart, chartReadings = chart, chartLoading = false) }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { mutableState.update { it.copy(loading = false, message = "Could not load phone storage. Close and reopen SEM to retry.") }; note("Storage read failed") }
         }
     }
+
+    private fun refreshChartDay() {
+        val token = ++refreshToken
+        val before = state.value
+        val dayStart = before.chartDayStartMs ?: return
+        sessionScope.launch {
+            try {
+                val chart = repository.chartDay(before.selectedNode, RecordOrigin.HARDWARE, dayStart, dayStart + 86_400_000)
+                if (token == refreshToken && before.selectedNode == state.value.selectedNode && dayStart == state.value.chartDayStartMs) {
+                    mutableState.update { it.copy(chartReadings = chart, chartLoading = false) }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { mutableState.update { it.copy(chartReadings = emptyList(), chartLoading = false) } }
+        }
+    }
+
+    private fun startOfDay(value: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = value; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 
 }

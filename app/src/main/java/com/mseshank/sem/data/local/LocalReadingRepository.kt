@@ -63,6 +63,25 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
         }
     }
 
+    suspend fun firstSavedAt(nodeId: String?, origin: RecordOrigin): Long? = withContext(Dispatchers.IO) {
+        val (where, args) = selection(nodeId, origin)
+        helper.readableDatabase.rawQuery("SELECT MIN(saved_at_ms) FROM sensor_records$where", args).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+        }
+    }
+
+    /** One representative record per 15-minute bucket keeps a full day readable and bounded. */
+    suspend fun chartDay(nodeId: String?, origin: RecordOrigin, startMs: Long, endMs: Long): List<SavedReading> = withContext(Dispatchers.IO) {
+        val conditions = mutableListOf("origin = ?", "saved_at_ms >= ?", "saved_at_ms < ?")
+        val args = mutableListOf(origin.name, startMs.toString(), endMs.toString())
+        if (nodeId != null) { conditions += "node_id = ?"; args += nodeId }
+        val where = conditions.joinToString(" AND ")
+        helper.readableDatabase.rawQuery(
+            "SELECT * FROM sensor_records WHERE rowid IN (SELECT MAX(rowid) FROM sensor_records WHERE $where GROUP BY saved_at_ms / 900000) ORDER BY saved_at_ms",
+            args.toTypedArray(),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.savedReading()) } }
+    }
+
     suspend fun missing(summary: LogSummary, origin: RecordOrigin): List<SequenceRange> = withContext(Dispatchers.IO) {
         if (summary.lastSequence == null || summary.sdStatus != "ready") return@withContext emptyList()
         helper.readableDatabase.rawQuery(

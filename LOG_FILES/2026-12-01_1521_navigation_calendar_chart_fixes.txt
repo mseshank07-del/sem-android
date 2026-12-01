@@ -1,0 +1,12 @@
+01 December 2026, 15:21 IST — Navigation, calendar charts, scan countdown, and live-node fixes
+
+- Preserved independent scroll positions for Dashboard, Devices, History, and Status.
+- Replaced the fixed Back-to-Dashboard behavior with a navigation stack that returns to the actual previous section and position.
+- Added horizontal swipe navigation across all four sections. Horizontally dragging a chart is handled by the chart instead of changing sections.
+- Added a Dashboard calendar selector limited from the node's first saved date through today.
+- Added full-day Temperature and Humidity charts using one representative record per 15-minute interval. Charts scroll horizontally and show a clear no-readings message for empty dates.
+- Replaced the static BLE scan message with a live 10-to-0 second countdown.
+- Fixed connected saved-node status using the active BLE summary/live node instead of only the currently displayed latest record.
+- Updated README and released SEM 0.10.0.
+- Verification: testDebugUnitTest, lintDebug, and assembleDebug passed before release packaging.
+- SEM 0.10.0 installed successfully on the connected Redmi. The optional instrumentation-test APK was cancelled by the phone's installer, so the new repository query test remains compiled but was not executed on-device in this session.

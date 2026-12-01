@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.app.DatePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -58,18 +62,25 @@ import com.mseshank.sem.domain.model.Metric
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun SemScreen(model: SemSession) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var historyMetric by rememberSaveable { mutableStateOf<String?>(null) }
+    val backStack = remember { mutableStateListOf<Pair<Int, String?>>() }
+    val pageScrolls = listOf(rememberScrollState(), rememberScrollState(), rememberScrollState(), rememberScrollState())
+    val historyListState = rememberLazyListState()
     val context = LocalContext.current
     var pendingAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationPromptShown by rememberSaveable { mutableStateOf(false) }
@@ -92,12 +103,35 @@ fun SemScreen(model: SemSession) {
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> uri?.let(model::export) }
     val exportExcel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri -> uri?.let(model::exportExcel) }
     fun scan() = permission.launch(BleTransport.permissions())
-    fun selectTab(index: Int) {
+    fun selectTab(index: Int, metric: String? = null, addToHistory: Boolean = true) {
+        if (index == tab && metric == historyMetric) return
+        if (addToHistory) backStack += tab to historyMetric
         tab = index
-        if (index != 2) historyMetric = null
+        historyMetric = if (index == 2) metric else null
         if (index == 0 && state.page != 0) model.nextPage(-state.page)
     }
-    BackHandler(enabled = tab != 0) { selectTab(0) }
+    BackHandler(enabled = backStack.isNotEmpty()) {
+        val destination = backStack.removeAt(backStack.lastIndex)
+        selectTab(destination.first, destination.second, addToHistory = false)
+    }
+    val pageSwipe = Modifier.pointerInput(tab) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f },
+            onHorizontalDrag = { change, amount -> if (!change.isConsumed) distance += amount },
+            onDragEnd = {
+                if (abs(distance) > 110f) {
+                    val target = when {
+                        tab == 0 -> 1
+                        distance < 0 && tab < 3 -> tab + 1
+                        distance > 0 && tab > 0 -> tab - 1
+                        else -> tab
+                    }
+                    if (target != tab) selectTab(target)
+                }
+            },
+        )
+    }
     MaterialTheme(
         colorScheme = lightColorScheme(
             primary = Blue, onPrimary = Paper,
@@ -107,19 +141,18 @@ fun SemScreen(model: SemSession) {
     ) {
         Surface(Modifier.fillMaxSize(), color = Paper) {
             Column(Modifier.safeDrawingPadding().fillMaxSize()) {
-                val pageModifier = Modifier.fillMaxWidth().weight(1f)
+                val pageModifier = Modifier.fillMaxWidth().weight(1f).then(pageSwipe)
                 if (tab == 2) {
-                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier, metricFilter = historyMetric, export = {
+                    HistoryPage(state, model::selectNode, model::nextPage, pageModifier, historyListState, metricFilter = historyMetric, export = {
                         export.launch("SEM-SD-readings.csv")
                     }, onExportExcel = { exportExcel.launch("SEM-SD-readings.xlsx") })
                 } else {
-                    val scroll = key(tab) { rememberScrollState() }
                     Column(
-                        pageModifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 18.dp),
+                        pageModifier.verticalScroll(pageScrolls[tab]).padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         when (tab) {
-                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab) { metric -> historyMetric = metric; selectTab(2) }
+                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab, model::selectChartDay) { metric -> selectTab(2, metric) }
                             1 -> DevicesPage(
                                 state, pendingAddress == null, ::scan, model::disconnect,
                                 openSettings = { action ->
@@ -143,7 +176,7 @@ fun SemScreen(model: SemSession) {
                         }
                     }
                 }
-                BottomTabs(tab, ::selectTab)
+                BottomTabs(tab) { index -> selectTab(index) }
             }
         }
     }
@@ -193,17 +226,34 @@ private fun Metric.display(): String {
 private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value))
 
 @Composable
-private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit, onMetricHistory: (String) -> Unit) {
+private fun DashboardPage(
+    state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit,
+    onChartDay: (Long) -> Unit, onMetricHistory: (String) -> Unit,
+) {
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
     val temperature = reading?.metric("temperature")
     val humidity = reading?.metric("humidity")
+    val context = LocalContext.current
+    val dayStart = state.chartDayStartMs
+    val dayLabel = dayStart?.let { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(it)) } ?: "Choose date"
+    fun openCalendar() {
+        val selected = Calendar.getInstance().apply { timeInMillis = dayStart ?: state.firstReadingAtMs ?: System.currentTimeMillis() }
+        DatePickerDialog(context, { _, year, month, day ->
+            val chosen = Calendar.getInstance().apply { set(year, month, day, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+            onChartDay(chosen)
+        }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH), selected.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = state.firstReadingAtMs ?: 0L
+            datePicker.maxDate = System.currentTimeMillis()
+        }.show()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Dashboard", Modifier.weight(1f), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = ::openCalendar, enabled = state.firstReadingAtMs != null) { Text("Calendar") }
             ConnectionBadge(if (state.ble.ready) "Connected" else if (busy) state.ble.phase else "Offline", state.ble.ready)
         }
-        Text("${reading?.record?.id?.nodeId ?: "SEM"} · v${BuildConfig.VERSION_NAME}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("${reading?.record?.id?.nodeId ?: "SEM"} · $dayLabel · v${BuildConfig.VERSION_NAME}", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
     PaperPanel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -213,11 +263,18 @@ private fun DashboardPage(state: SemState, onNode: (String?) -> Unit, scan: () -
                 reading?.let { "Last reading ${timeLabel(it.savedAtMs)}" } ?: "No readings saved yet",
                 style = MaterialTheme.typography.bodySmall, color = Muted,
             )
-            if (reading != null && temperature != null) Trend(temperature, trendSamples(state, reading, temperature))
+            if (state.chartLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (dayStart != null && temperature != null) {
+                val samples = dayTrendSamples(state, temperature)
+                if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(temperature, samples, dayStart)
+            }
             HorizontalDivider(color = Border)
             Text(humidity?.display() ?: "—", fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
             Text("Humidity", color = Blue, fontWeight = FontWeight.SemiBold)
-            if (reading != null && humidity != null) Trend(humidity, trendSamples(state, reading, humidity))
+            if (dayStart != null && humidity != null) {
+                val samples = dayTrendSamples(state, humidity)
+                if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(humidity, samples, dayStart)
+            }
         }
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -268,6 +325,13 @@ private fun DevicesPage(
 ) {
     val busy = state.ble.phase in listOf("Connecting", "Preparing", "Reconnecting")
     val scanning = state.ble.phase == "Scanning"
+    var scanSeconds by remember { mutableIntStateOf(10) }
+    LaunchedEffect(scanning) {
+        if (scanning) {
+            scanSeconds = 10
+            while (scanSeconds > 0) { delay(1_000); scanSeconds-- }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PageHeading("Devices", "Power your ESP32 nearby and close any other Bluetooth app using it.")
     }
@@ -294,7 +358,8 @@ private fun DevicesPage(
                 fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
             )
             Text(
-                if (state.ble.ready || busy || scanning || state.ble.phase != "Disconnected") state.ble.detail else "Scan takes about 10 seconds",
+                if (scanning) "Searching for $scanSeconds seconds…"
+                else if (state.ble.ready || busy || state.ble.phase != "Disconnected") state.ble.detail else "Scan takes about 10 seconds",
                 color = Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
             )
         }
@@ -335,7 +400,8 @@ private fun DevicesPage(
         state.nodes.forEachIndexed { index, node ->
             if (index > 0) HorizontalDivider(color = Border)
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val live = state.ble.ready && state.liveLatest?.record?.id?.nodeId == node
+                val connectedNodes = state.summaries.keys.map { it.first }.toSet()
+                val live = state.ble.ready && (node in connectedNodes || state.liveLatest?.record?.id?.nodeId == node || (state.nodes.size == 1 && connectedNodes.isEmpty()))
 
                 Text(node, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 ConnectionBadge(if (live) "Live" else "Offline", live)
@@ -348,9 +414,8 @@ private fun DevicesPage(
 }
 
 @Composable
-private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, metricFilter: String?, export: () -> Unit, onExportExcel: () -> Unit) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(state.page, state.selectedNode) { listState.scrollToItem(0) }
+private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, metricFilter: String?, export: () -> Unit, onExportExcel: () -> Unit) {
+    val scope = rememberCoroutineScope()
     LazyColumn(modifier, state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -379,8 +444,8 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                 if (state.savedCount > 0) Text("SD readback confirmed by the sensor · Page ${state.page + 1}", color = Muted, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { onPage(-1) }, enabled = state.page > 0 && !state.loading, modifier = Modifier.weight(1f)) { Text("Previous") }
-                    OutlinedButton(onClick = { onPage(1) }, enabled = (state.page + 1) * 50 < state.savedCount && !state.loading, modifier = Modifier.weight(1f)) { Text("Next") }
+                    OutlinedButton(onClick = { onPage(-1); scope.launch { listState.scrollToItem(0) } }, enabled = state.page > 0 && !state.loading, modifier = Modifier.weight(1f)) { Text("Previous") }
+                    OutlinedButton(onClick = { onPage(1); scope.launch { listState.scrollToItem(0) } }, enabled = (state.page + 1) * 50 < state.savedCount && !state.loading, modifier = Modifier.weight(1f)) { Text("Next") }
                 }
             }
         }
@@ -526,6 +591,73 @@ private fun trendSamples(state: SemState, latest: SavedReading, metric: Metric):
                     it.sensorId == metric.sensorId && it.quantity == metric.quantity && it.unit == metric.unit
                 }?.let { saved to it.value }
             }.takeLast(20)
+    }
+}
+
+@Composable
+private fun dayTrendSamples(state: SemState, metric: Metric): List<Pair<SavedReading, Double>> =
+    remember(state.chartReadings, metric.quantity, metric.unit) {
+        state.chartReadings.mapNotNull { saved ->
+            saved.record.metrics.firstOrNull { it.quantity.equals(metric.quantity, true) && it.unit == metric.unit }?.let { saved to it.value }
+        }
+    }
+
+@Composable
+private fun NoReadingsForDay(day: String) {
+    Surface(color = Color(0xffFFF4E5), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Text("No readings were recorded on $day.", Modifier.padding(12.dp), color = Amber, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun DayTrend(metric: Metric, samples: List<Pair<SavedReading, Double>>, dayStart: Long) {
+    val unit = if (metric.quantity.equals("temperature", true) && metric.unit == "C") "°C" else metric.unit
+    val name = metric.quantity.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val min = samples.minOf { it.second }
+    val max = samples.maxOf { it.second }
+    val padding = ((max - min) * .15).coerceAtLeast(if (metric.quantity.equals("humidity", true)) 1.0 else .2)
+    val low = min - padding
+    val high = max + padding
+    val scroll = rememberScrollState()
+    val measurer = rememberTextMeasurer()
+    val grid = MaterialTheme.colorScheme.outline
+    val axis = MaterialTheme.colorScheme.onSurfaceVariant
+    val chartWidth = (96 * 18).dp
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("$name ($unit) · 15-minute intervals", style = MaterialTheme.typography.labelMedium)
+        Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+            Canvas(Modifier.width(chartWidth).height(170.dp).semantics {
+                contentDescription = "$name full-day chart, ${samples.size} recorded intervals"
+            }) {
+                val left = 42.dp.toPx(); val right = size.width - 12.dp.toPx(); val top = 8.dp.toPx(); val bottom = size.height - 24.dp.toPx()
+                val tickStyle = TextStyle(color = axis, fontSize = 9.sp)
+                for (index in 0..96) {
+                    val x = left + (right - left) * index / 96f
+                    drawLine(grid.copy(alpha = if (index % 4 == 0) .9f else .35f), Offset(x, top), Offset(x, bottom), if (index % 4 == 0) 1.dp.toPx() else .5.dp.toPx())
+                    if (index % 8 == 0 && index < 96) {
+                        val label = measurer.measure(String.format(Locale.getDefault(), "%02d:00", index / 4), tickStyle)
+                        drawText(label, topLeft = Offset(x - label.size.width / 2f, bottom + 4.dp.toPx()))
+                    }
+                }
+                for (index in 0..4) {
+                    val y = top + (bottom - top) * index / 4f
+                    val value = high - (high - low) * index / 4.0
+                    drawLine(grid, Offset(left, y), Offset(right, y), 1.dp.toPx())
+                    val label = measurer.measure(String.format(Locale.getDefault(), "%.1f", value), tickStyle)
+                    drawText(label, topLeft = Offset(left - label.size.width - 4.dp.toPx(), y - label.size.height / 2f))
+                }
+                val path = Path()
+                samples.sortedBy { it.first.savedAtMs }.forEachIndexed { index, (saved, value) ->
+                    val fraction = ((saved.savedAtMs - dayStart).toDouble() / 86_400_000.0).coerceIn(0.0, 1.0)
+                    val x = left + (right - left) * fraction.toFloat()
+                    val y = bottom - ((value - low) / (high - low) * (bottom - top)).toFloat()
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    drawCircle(Blue, 2.dp.toPx(), Offset(x, y))
+                }
+                drawPath(path, Blue, style = Stroke(2.dp.toPx()))
+            }
+        }
+        Text("Drag the graph horizontally to inspect the whole day.", style = MaterialTheme.typography.labelSmall, color = axis)
     }
 }
 
