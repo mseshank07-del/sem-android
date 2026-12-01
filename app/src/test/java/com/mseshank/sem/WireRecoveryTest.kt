@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WireRecoveryTest {
+    @Test fun sixMetricEnergyRecordFitsFirmwareBufferAndReassemblesAtDefaultMtu() {
+        val values = listOf("voltage" to "V", "current" to "A", "frequency" to "Hz",
+            "active_power" to "W", "energy_total" to "kWh", "power_factor" to "1")
+        val metrics = values.joinToString(",") { (key, unit) ->
+            """{"sensorId":"pzem-01","key":"$key","value":12345.67890123456,"unit":"$unit","quality":"valid"}"""
+        }
+        val text = """{"type":"HISTORY_RECORD","protocolVersion":1,"nodeId":"sem-001122334455","logId":"sd-energy-0123456789abcdef","bootId":"12345678","sequence":89478484,"uptimeMs":4294967295,"measuredAtMs":1796124960000,"timeQuality":"phone-synchronised","storageStatus":"sd-confirmed","metrics":[$metrics]}"""
+        val frame = WireFrame.encode(text)
+        assertTrue(frame.size < 1536)
+        val assembler = FrameAssembler()
+        val messages = frame.asList().chunked(20).flatMapIndexed { index, bytes ->
+            assembler.feed(bytes.toByteArray(), index * 5L)
+        }
+        assertEquals(listOf(FrameEvent.Message(text)), messages)
+    }
     @Test fun utf8RecordReassemblesAtEveryPossibleNotificationBoundary() {
         val text = "{\"unit\":\"°C\",\"node\":\"ગુજરાત\"}"
         val frame = WireFrame.encode(text)

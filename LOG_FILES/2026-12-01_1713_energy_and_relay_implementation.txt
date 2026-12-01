@@ -1,0 +1,22 @@
+1 December 2026, 17:13 IST
+SEM 0.11.0 energy and relay implementation
+
+Firmware
+- Added a PZEM profile with six electrical measurements and a one-second polling target.
+- Added a separate SD log with checksummed readback, plus recovery of legacy environmental logs.
+- Store acquisition time using the first phone clock synchronization of each boot.
+- Added optional authenticated Bluetooth relay control with explicit ON/OFF and acknowledged command IDs.
+- Compiled the temperature, read-only PZEM and optional relay profiles. The PZEM v1.2.1 dependency was pinned.
+- The UART compile used RX18/TX17 from photo interpretation. The relay compile used GPIO4 and active-low only to verify compilation. Polarity and any measured-load thresholds require bench measurements.
+
+Android
+- Added voltage, current, frequency, power, cumulative energy and power-factor views.
+- Chart dated power data using measured time. Unsynchronized records keep their original unknown time.
+- Added optional relay controls, separate output/load status, and state queries after timeout.
+- Added regression coverage for the larger BLE frame and recovered electrical chart timestamps.
+- Passed 9 JVM unit tests, Android lint, preview APK assembly, and 9 storage tests on the Android emulator.
+- Packaged artifacts/SEM-Android-0.11.0.apk with the existing preview signing configuration.
+
+Physical acceptance
+- The connected device was not reset or flashed. The mains wiring in the earlier inspection needs to be isolated and corrected on the bench.
+- Physical USB serial, meter, SD, authenticated relay startup/reset and end-to-end latency tests remain open.

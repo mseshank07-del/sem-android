@@ -1,5 +1,35 @@
 # Handoff for the ESP32/SD team
 
+## PZEM energy profile in SEM 0.11.0
+
+- Use Arduino ESP32 3.3.12 and PZEM004Tv30 **v1.2.1**. Build the same
+  `SemSdNode` sketch with `SEM_ENERGY_NODE` and the verified
+  `SEM_PZEM_RX` and `SEM_PZEM_TX` flags, plus the four SD flags below.
+  RX18/TX17 were used to compile the candidate based on the photos.
+  Confirm both pins and UART signal levels on the actual fixture.
+- The energy profile polls once per second, uses its own
+  `/sem-energy-v1.bin` log, and can replay the original environmental log.
+  The SD file contains a 12-byte header and 48-byte records. The ESP32
+  sends live values from successful SD readback. An unreadable meter
+  produces a fault summary. A damaged tail leaves the verified records
+  available for readback and stops new writes.
+- Keep the relay disconnected during initial metering verification.
+  Add `SEM_RELAY_GPIO` and `SEM_RELAY_ACTIVE_LEVEL` only for the verified
+  relay fixture. The software initializes the output OFF and holds the last
+  state across BLE disconnection. Verify the physical OFF state at power-up
+  and while held in reset. The circuit needs a stable inactive level before
+  firmware starts. The photographed assembly failed the mains inspection.
+- A relay-enabled build requires an authenticated encrypted BLE link for
+  writes. Pair at the bench using the boot PIN printed on the USB serial
+  console. Previously bonded phones retain access until the node's bond is
+  removed. Verify pairing, reconnect and rejection of an unenrolled phone
+  on the actual ESP32 and Android handset before demonstration.
+- For measured-load classification, supply both `SEM_LOAD_OFF_W` and
+  `SEM_LOAD_ON_W` after measuring the actual OFF and ON ranges against a
+  reference meter. Require an upper threshold greater than the lower one.
+  The app waits for two consistent fresh SD-backed readings. Until
+  calibration or when the reading has expired, load status is unknown.
+
 The Android app is prepared for the version 1 contract in [DATA_PROTOCOL.md](DATA_PROTOCOL.md). The [ESP32-S3 SPI microSD firmware](../firmware/SemSdNode/SemSdNode.cpp) compiles against Arduino ESP32 3.3.12 with the DHT and Adafruit Unified Sensor libraries.
 
 For the hardware build, set `SEM_SD_SCK`, `SEM_SD_MISO`, `SEM_SD_MOSI` and `SEM_SD_CS` as compiler definitions using the verified SPI wiring. The sketch uses GPIO 4 and DHT22 decoding based on the earlier candidate. Confirm those settings on the physical sensor before using its readings. An SDMMC-connected slot needs a different storage setup.

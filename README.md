@@ -1,6 +1,7 @@
 # SEM Android
 
-Version **0.10.0** — Bluetooth monitoring and microSD history with the Plain 1C interface.
+Version **0.11.0** adds an SD-backed electrical dashboard for the PZEM meter and optional BLE relay control.
+The energy and relay firmware profiles are bench candidates. Physical commissioning is pending.
 
 SEM is a new native Kotlin/Compose app, independent of the existing website. Its required real-data path is:
 
@@ -9,6 +10,8 @@ SEM is a new native Kotlin/Compose app, independent of the existing website. Its
 ## Included
 
 - Dashboard with generic sensor values, node selection, persistent navigation positions, date-selected full-day trends and metric-specific history.
+- Electrical readings for voltage, current, frequency, active power, cumulative energy and power factor. Electrical charts use the recorded acquisition time, and unsynchronized readings retain their original unknown time.
+- Optional relay control for an authenticated Bluetooth connection. The dashboard reports relay output and measured load separately. Measured-load detection requires thresholds calibrated on the actual bulb.
 - Native BLE service-filtered scan, GATT connection, notification setup, sequential command writes, operation timeouts and up to three reconnect attempts per connection loss.
 - Android runtime permission handling, Bluetooth/settings guidance and foreground lifecycle control.
 - Bounded, checksummed message reassembly, timeout/corruption rejection and source-provenance safeguards.

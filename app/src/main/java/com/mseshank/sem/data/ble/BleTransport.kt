@@ -202,8 +202,9 @@ class BleTransport(private val context: Context) : Closeable {
         catch (_: SecurityException) { failed("Bluetooth permission changed") }
     }
 
-    fun send(message: String): Boolean {
+    fun send(message: String, requireIdle: Boolean = false): Boolean {
         if (!state.value.ready) return false
+        if (requireIdle && (writing || writes.isNotEmpty())) return false
         val chunks = WireFrame.encode(message).toList().chunked(payloadSize).map { it.toByteArray() }
         if (writes.size + chunks.size > 1_024) { failed("Command queue full; reconnect to retry history"); return false }
         writes.addAll(chunks); writeNext(); return true

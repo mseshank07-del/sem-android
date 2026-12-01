@@ -21,13 +21,36 @@ class ReceiverStorageTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun record() = SimulatedReadingSource().sample(1, "test-session")
 
+    @Test fun recoveredEnergyIsChartedByMeasurementTimeOnly() = runBlocking {
+        val name = "energy-chart-${UUID.randomUUID()}.db"
+        try {
+            LocalReadingRepository(context, name).use { store ->
+                val measured = 1_796_100_000_000L
+                val base = record()
+                val energy = base.copy(
+                    id = base.id.copy(logId = "sd-energy-chart"),
+                    metrics = listOf(Metric("pzem-01", "active_power", 40.0, "W")),
+                    measuredAtMs = measured, timeQuality = TimeQuality.PHONE_SYNCHRONISED,
+                )
+                store.save(energy)
+                store.save(energy.copy(id = energy.id.copy(sequence = 2), measuredAtMs = null, timeQuality = TimeQuality.UNKNOWN))
+                val results = store.chartDay(null, RecordOrigin.SIMULATION, measured - 1, measured + 1)
+                assertEquals(listOf(energy.id), results.map { it.record.id })
+                val latestSave = store.snapshot().recent.first().savedAtMs
+                if (latestSave != measured) {
+                    assertTrue(store.chartDay(null, RecordOrigin.SIMULATION, latestSave, latestSave + 1).isEmpty())
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun chartDayUsesFirstDateAndBoundsDenseReadingsToFifteenMinuteBuckets() = runBlocking {
         val name = "chart-${UUID.randomUUID()}.db"
         try {
             LocalReadingRepository(context, name).use { store ->
                 store.save(record())
                 store.save(record().copy(id = record().id.copy(sequence = 2)))
-                val first = assertNotNull(store.firstSavedAt("demo-node-01", RecordOrigin.SIMULATION)) as Long
+                val first = checkNotNull(store.firstSavedAt("demo-node-01", RecordOrigin.SIMULATION))
                 val day = store.chartDay("demo-node-01", RecordOrigin.SIMULATION, first - 1_000, first + 900_000)
                 assertEquals(1, day.size)
                 assertEquals(2, day.single().record.id.sequence)

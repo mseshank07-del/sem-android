@@ -332,3 +332,12 @@ remain hardware acceptance work. Play Store signing/publication is separate.
 01 December 2026, 16:41 IST — Proposed PZEM and relay implementation
 - Reviewed the 0.10.0 firmware and Android code, hardware photos and meter documentation. Planned the electrical readings, SD migration, Bluetooth relay commands, dashboard and bench tests.
 - Full work order: LOG_FILES/2026-12-01_1641_pzem_relay_work_order.txt.
+
+01 December 2026, 16:58 IST — Inspected the assembled PZEM bench
+- USB serial enumerated. The mains fixture failed visual inspection.
+- Details: LOG_FILES/2026-12-01_1658_pzem_bench_inspection.txt.
+
+01 December 2026, 17:13 IST — Added SEM 0.11.0 energy monitoring and relay software
+- Added PZEM measurements, a versioned SD log, electrical history, and authenticated relay commands.
+- Firmware compilation and software checks are separate from the pending physical bench acceptance.
+- Details: LOG_FILES/2026-12-01_1713_energy_and_relay_implementation.txt.

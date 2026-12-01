@@ -99,4 +99,29 @@ No ACK is sent for malformed/corrupt/conflicting data or a failed save. Missing 
 
 ## Foreground and hardware acceptance
 
+### Energy and relay extension
+
+An electrical log ID starts with `sd-energy-`. Its `SUMMARY` includes
+`profile: "energy"`. `historyReadable` is an optional boolean stating that
+the advertised committed range can still be read after an SD write fault.
+Old summaries without it retain their existing ready-state behavior.
+
+The electrical record uses sensor ID `pzem-01` and metric keys
+`voltage` (V), `current` (A), `frequency` (Hz), `active_power` (W),
+`energy_total` (kWh), and `power_factor` (unit `1`).
+`HELLO` optionally carries `phoneTimeMs`. The ESP32 latches a time
+reference once per boot and persists it in each subsequent measurement.
+Readings made before synchronization keep an unknown measurement time.
+
+Relay-capable firmware replies to `HELLO` and `GET_RELAY_STATE` with
+`RELAY_STATE`. The reply includes `nodeId`, `logId`, the link's
+`session` token, `commandId` (zero for state queries), `applied` and
+`afterSequence`. `SET_RELAY` contains `nodeId`, `session`,
+`commandId` (sequential positive integer), and `desired` (boolean).
+The ESP32 replies with the command ID after applying its output. A query
+or timeout never repeats a switch command. The connection must authenticate
+before its relay-enabled write characteristic accepts messages.
+Optional `loadOffWatts` and `loadOnWatts` indicate calibrated thresholds.
+Only later live samples from that same log can verify electrical draw.
+
 An active Android collection service can continue saving over Bluetooth when the app screen is closed. If the phone disconnects, the ESP32 keeps logging to SD. Reconnect -> HELLO -> summaries -> persisted-gap recovery. End-to-end latency and sustained throughput need separate measurement.

@@ -17,6 +17,10 @@ import org.json.JSONObject
 import java.util.Calendar
 
 data class Diagnostic(val atMs: Long, val text: String)
+data class RelayStatus(
+    val nodeId: String, val applied: Boolean?, val pending: Boolean = false,
+    val loadDetected: Boolean? = null, val detail: String? = null,
+)
 data class SemState(
     val loading: Boolean = true,
     val nodes: List<String> = emptyList(), val selectedNode: String? = null,
@@ -29,6 +33,7 @@ data class SemState(
     val summaries: Map<Pair<String, String>, LogSummary> = emptyMap(),
     val chartDayStartMs: Long? = null, val firstReadingAtMs: Long? = null,
     val chartReadings: List<SavedReading> = emptyList(), val chartLoading: Boolean = false,
+    val relay: RelayStatus? = null,
     val ble: BleState = BleState(), val diagnostics: List<Diagnostic> = emptyList(),
 )
 
@@ -52,6 +57,16 @@ class SemSession(private val application: Application) {
     private var refreshToken = 0L
     private var frameTicker: Job? = null
     private val liveByNode = mutableMapOf<String, SavedReading>()
+    private var relaySession: String? = null
+    private var relayCommand = 0L
+    private var relayTimeout: Job? = null
+    private var relayQueryPending = false
+    private data class LoadCheck(
+        val logId: String, val offWatts: Double, val onWatts: Double,
+        var lastSequence: Long, var previous: Boolean? = null,
+    )
+    private var loadCheck: LoadCheck? = null
+    private var loadExpiry: Job? = null
 
     init {
         ble.onBytes = ::acceptBytes
@@ -79,6 +94,63 @@ class SemSession(private val application: Application) {
     fun selectChartDay(dayStartMs: Long) {
         mutableState.update { it.copy(chartDayStartMs = dayStartMs, chartLoading = true) }
         refreshChartDay()
+    }
+
+    fun switchRelay(on: Boolean) {
+        val before = state.value
+        val relay = before.relay ?: return
+        val session = relaySession ?: return
+        if (!before.ble.ready || relay.pending || relay.applied == null ||
+            (before.selectedNode != null && relay.nodeId != before.selectedNode)) return
+        val id = ++relayCommand
+        if (!ble.send(RecoveryProtocol.relaySet(relay.nodeId, session, id, on), requireIdle = true)) {
+            mutableState.update { it.copy(relay = relay.copy(detail = "Bluetooth is busy. Tap again in a moment.")) }
+            return
+        }
+        clearLoad()
+        mutableState.update { it.copy(relay = relay.copy(pending = true, loadDetected = null, detail = null)) }
+        relayTimeout?.cancel()
+        relayTimeout = sessionScope.launch {
+            delay(5_000)
+            mutableState.update { it.copy(relay = relay.copy(applied = null)) }
+            refreshRelay()
+        }
+    }
+
+    fun refreshRelay() {
+        val relay = state.value.relay ?: return
+        if (!state.value.ble.ready || relay.pending) return
+        relayQueryPending = send(RecoveryProtocol.relayQuery(relay.nodeId))
+    }
+
+    private fun clearLoad() {
+        loadExpiry?.cancel()
+        loadCheck?.previous = null
+        mutableState.update { it.copy(relay = it.relay?.copy(loadDetected = null)) }
+    }
+
+    private fun checkLiveLoad(record: SensorRecord) {
+        val relay = state.value.relay ?: return
+        val check = loadCheck ?: return
+        if (relay.pending || relay.applied == null || record.id.nodeId != relay.nodeId ||
+            record.id.logId != check.logId || record.id.sequence <= check.lastSequence) return
+        val consecutive = record.id.sequence == check.lastSequence + 1
+        check.lastSequence = record.id.sequence
+        val watts = record.metrics.firstOrNull { it.quantity == "active_power" && it.unit == "W" }?.value
+        val detected = when {
+            watts == null -> null
+            watts >= check.onWatts -> true
+            watts <= check.offWatts -> false
+            else -> null
+        }
+        val confirmed = detected.takeIf { consecutive && it == check.previous }
+        check.previous = detected
+        mutableState.update { it.copy(relay = relay.copy(loadDetected = confirmed)) }
+        loadExpiry?.cancel()
+        loadExpiry = sessionScope.launch {
+            delay(4_000)
+            clearLoad()
+        }
     }
     fun nextPage(delta: Int) { mutableState.update { it.copy(page = (it.page + delta).coerceAtLeast(0)) }; refresh() }
     fun scan() { ble.scan() }
@@ -143,11 +215,35 @@ class SemSession(private val application: Application) {
     private suspend fun receive(input: Incoming) {
         val json = JSONObject(input.text)
         when (val type = json.optString("type", "LIVE_RECORD")) {
+            "RELAY_STATE" -> {
+                require(json.get("protocolVersion") == 1)
+                val node = json.getString("nodeId")
+                val session = json.getString("session")
+                val id = json.getLong("commandId")
+                val applied = json.get("applied") as? Boolean ?: error("Invalid relay state")
+                require(node.isNotBlank() && node.length <= 128 && session.matches(Regex("[0-9a-f]{16}")))
+                val relay = state.value.relay
+                if (relaySession != null && (relaySession != session || relay?.nodeId != node)) return
+                if (id == 0L && relay != null && (!relayQueryPending || relay.pending)) return
+                if (id != 0L && (relay?.pending != true || id != relayCommand)) return
+                relayTimeout?.cancel()
+                clearLoad()
+                relayQueryPending = false
+                relaySession = session
+                val off = json.optDouble("loadOffWatts")
+                val on = json.optDouble("loadOnWatts")
+                val afterSequence = json.optLong("afterSequence", -1)
+                loadCheck = if (off.isFinite() && on.isFinite() && off >= 0 && on > off && afterSequence >= 0)
+                    LoadCheck(json.getString("logId"), off, on, afterSequence) else null
+                mutableState.update { it.copy(relay = RelayStatus(node, applied)) }
+            }
             "SUMMARY" -> {
                 val summary = RecoveryProtocol.summary(json)
                 if (input.generation != generation) return
+                if ((summary.sdStatus != "ready" || summary.sensorStatus == "error") &&
+                    summary.logId == loadCheck?.logId) clearLoad()
                 mutableState.update { it.copy(summaries = it.summaries + ((summary.nodeId to summary.logId) to summary)) }
-                if (summary.sdStatus != "ready" && pending?.first?.let { it.nodeId == summary.nodeId && it.logId == summary.logId } == true) {
+                if (!summary.historyReadable && pending?.first?.let { it.nodeId == summary.nodeId && it.logId == summary.logId } == true) {
                     pending = null; recoveryTimer?.cancel()
                 }
                 note("${summary.nodeId}: SD ${summary.sdStatus}, sensor ${summary.sensorStatus} (device report)")
@@ -167,7 +263,10 @@ class SemSession(private val application: Application) {
                 if (input.generation != generation) return // Saved during a disconnect; later replay will deduplicate.
                 when (result) {
                     ReceiveResult.Saved -> {
-                        if (type == "LIVE_RECORD") updateLive(record.id, input.generation)
+                        if (type == "LIVE_RECORD") {
+                            checkLiveLoad(record)
+                            updateLive(record.id, input.generation)
+                        }
                         if (input.generation != generation) return
                         if (type == "HISTORY_RECORD") mutableState.update { it.copy(recovered = it.recovered + 1) }
                         mutableState.update { it.copy(message = "Sensor record saved on this phone") }
@@ -196,7 +295,7 @@ class SemSession(private val application: Application) {
         if (pending != null || !state.value.ble.ready) return
         val epoch = generation
         for (summary in state.value.summaries.values) {
-            if (summary.sdStatus != "ready" || summary.lastSequence == null) continue
+            if (!summary.historyReadable || summary.lastSequence == null) continue
             val logKey = summary.nodeId to summary.logId
             if (logKey in blocked) continue
             val range = repository.missing(summary, RecordOrigin.HARDWARE).firstOrNull() ?: continue
@@ -213,7 +312,7 @@ class SemSession(private val application: Application) {
         }
         if (epoch == generation) mutableState.update { it.copy(recovery = when {
             blocked.isNotEmpty() -> "Some history is missing. Tap Request recovery to retry."
-            it.summaries.values.any { summary -> summary.sdStatus != "ready" } -> "SD unavailable on a node; recovery is paused for that log"
+            it.summaries.values.any { summary -> summary.sdStatus != "ready" } -> "SD fault reported. Recovery checked available records."
             else -> "Available SD history is up to date"
         }) }
     }
@@ -233,7 +332,7 @@ class SemSession(private val application: Application) {
     private fun send(message: String): Boolean = ble.send(message)
     private suspend fun advanceSummary(id: RecordId) {
         val summary = state.value.summaries[id.nodeId to id.logId] ?: return
-        val advanced = summary.copy(lastSequence = maxOf(summary.lastSequence ?: id.sequence, id.sequence))
+        val advanced = summary.copy(lastSequence = maxOf(summary.lastSequence ?: id.sequence, id.sequence), historyReadable = true)
         mutableState.update { it.copy(summaries = it.summaries + ((id.nodeId to id.logId) to advanced)) }
         recoverNext()
     }
@@ -249,7 +348,13 @@ class SemSession(private val application: Application) {
     private fun resetSession() {
         generation++; assembler.reset(); recoveryTimer?.cancel(); pending = null; attempts.clear(); blocked.clear()
         liveByNode.clear()
-        mutableState.update { it.copy(summaries = emptyMap(), liveLatest = null, recovery = "Waiting for a log summary") }
+        relayTimeout?.cancel()
+        loadExpiry?.cancel()
+        loadCheck = null
+        relaySession = null
+        relayCommand = 0
+        relayQueryPending = false
+        mutableState.update { it.copy(summaries = emptyMap(), liveLatest = null, relay = null, recovery = "Waiting for a log summary") }
     }
     private fun reject(reason: String) {
         mutableState.update { it.copy(rejected = it.rejected + 1, message = "Message rejected — incomplete or invalid data") }

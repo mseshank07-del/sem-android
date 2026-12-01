@@ -7,6 +7,8 @@ data class SequenceRange(val first: Long, val last: Long)
 data class LogSummary(
     val nodeId: String, val logId: String, val firstSequence: Long,
     val lastSequence: Long?, val sdStatus: String, val sensorStatus: String,
+    val profile: String? = null,
+    val historyReadable: Boolean = sdStatus == "ready",
 )
 
 /** Finds holes, not just 'highest sequence + 1'; bounded requests prevent starving live data. */
@@ -54,10 +56,18 @@ object RecoveryProtocol {
         require(last == null || last >= first)
         val sd = text("sdStatus").also { require(it in listOf("ready", "missing", "error")) }
         val sensor = text("sensorStatus").also { require(it in listOf("ok", "error", "unknown")) }
-        return LogSummary(text("nodeId"), text("logId"), first, last, sd, sensor)
+        val profile = if (json.has("profile")) text("profile") else null
+        val readable = if (json.has("historyReadable"))
+            json.get("historyReadable") as? Boolean ?: error("historyReadable must be a boolean")
+        else sd == "ready"
+        return LogSummary(text("nodeId"), text("logId"), first, last, sd, sensor, profile, readable)
     }
 
-    fun hello(): String = base("HELLO").toString()
+    fun hello(): String = base("HELLO").put("phoneTimeMs", System.currentTimeMillis()).toString()
+    fun relayQuery(node: String): String = base("GET_RELAY_STATE").put("nodeId", node).toString()
+    fun relaySet(node: String, session: String, id: Long, on: Boolean): String =
+        base("SET_RELAY").put("nodeId", node).put("session", session)
+            .put("commandId", id).put("desired", on).toString()
     fun request(summary: LogSummary, range: SequenceRange): String = base("HISTORY_REQUEST").apply {
         put("nodeId", summary.nodeId); put("logId", summary.logId)
         put("fromSequence", range.first); put("toSequence", range.last)

@@ -152,7 +152,8 @@ fun SemScreen(model: SemSession) {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         when (tab) {
-                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab, model::selectChartDay) { metric -> selectTab(2, metric) }
+                            0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab, model::selectChartDay,
+                                model::switchRelay, model::refreshRelay) { metric -> selectTab(2, metric) }
                             1 -> DevicesPage(
                                 state, pendingAddress == null, ::scan, model::disconnect,
                                 openSettings = { action ->
@@ -219,21 +220,38 @@ private fun SavedReading.metric(quantity: String): Metric? =
     record.metrics.firstOrNull { it.quantity.equals(quantity, ignoreCase = true) }
 
 private fun Metric.display(): String {
-    val displayUnit = if (quantity.equals("temperature", true) && unit == "C") "°C" else unit
-    return String.format(Locale.getDefault(), "%.1f%s", value, displayUnit)
+    return when (quantity) {
+        "temperature" -> String.format(Locale.getDefault(), "%.1f%s", value, if (unit == "C") "°C" else unit)
+        "current", "energy_total" -> String.format(Locale.getDefault(), "%.3f %s", value, unit)
+        "power_factor" -> String.format(Locale.getDefault(), "%.2f", value)
+        else -> String.format(Locale.getDefault(), "%.1f %s", value, unit)
+    }
 }
 
+private val electricalMetrics = linkedMapOf(
+    "voltage" to "Voltage", "current" to "Current", "frequency" to "Frequency",
+    "active_power" to "Active power", "energy_total" to "Total energy", "power_factor" to "Power factor",
+)
 private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value))
 
 @Composable
 private fun DashboardPage(
     state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit,
-    onChartDay: (Long) -> Unit, onMetricHistory: (String) -> Unit,
+    onChartDay: (Long) -> Unit, onRelay: (Boolean) -> Unit, refreshRelay: () -> Unit,
+    onMetricHistory: (String) -> Unit,
 ) {
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
     val temperature = reading?.metric("temperature")
     val humidity = reading?.metric("humidity")
+    val electrical = state.summaries.values.firstOrNull {
+        (it.profile == "energy" || it.logId.startsWith("sd-energy-")) &&
+            (state.selectedNode == null || it.nodeId == state.selectedNode)
+    }
+    val energyReading = reading?.takeIf { row ->
+        (electrical == null || row.record.id.nodeId == electrical.nodeId) &&
+            row.record.metrics.any { it.quantity in electricalMetrics }
+    }
     val context = LocalContext.current
     val dayStart = state.chartDayStartMs
     val dayLabel = dayStart?.let { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(it)) } ?: "Choose date"
@@ -255,7 +273,65 @@ private fun DashboardPage(
         }
         Text("${reading?.record?.id?.nodeId ?: "SEM"} · $dayLabel · v${BuildConfig.VERSION_NAME}", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
-    PaperPanel(Modifier.fillMaxWidth()) {
+    val relay = state.relay?.takeIf { state.selectedNode == null || state.selectedNode == it.nodeId }
+    if (state.ble.ready && relay != null) {
+        PaperPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Bulb relay", fontWeight = FontWeight.SemiBold)
+                Text(when {
+                    relay.pending -> "Waiting for device confirmation"
+                    relay.applied == true -> "Relay output ON"
+                    relay.applied == false -> "Relay output OFF"
+                    else -> "Relay output unknown"
+                })
+                Text(when (relay.loadDetected) {
+                    true -> "Measured load detected"
+                    false -> "No measurable load"
+                    null -> "Measured load unknown"
+                }, color = Muted, style = MaterialTheme.typography.bodySmall)
+                relay.detail?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (relay.applied == null && !relay.pending) {
+                        OutlinedButton(onClick = refreshRelay) { Text("Check relay") }
+                    } else {
+                        OutlinedButton(onClick = { onRelay(true) }, enabled = !relay.pending && relay.applied == false) { Text("Turn on") }
+                        OutlinedButton(onClick = { onRelay(false) }, enabled = !relay.pending && relay.applied == true) { Text("Turn off") }
+                    }
+                }
+            }
+        }
+    }
+    if (electrical != null || energyReading != null) {
+        PaperPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Electrical readings", fontWeight = FontWeight.SemiBold)
+                val status = when {
+                    electrical?.sdStatus == "error" -> "SD card error"
+                    electrical?.sdStatus == "missing" -> "SD card unavailable"
+                    electrical?.sensorStatus == "error" -> "Meter unavailable"
+                    state.liveLatest?.record?.id == energyReading?.record?.id && energyReading != null -> "Live · SD confirmed"
+                    energyReading != null -> "Last saved · SD confirmed"
+                    else -> "Waiting for a verified SD reading"
+                }
+                Text(status, color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (energyReading != null) {
+                    val measured = energyReading.record.measuredAtMs
+                    Text(measured?.let { "Measured ${DateFormat.getDateTimeInstance().format(Date(it))}" }
+                        ?: "Measurement time unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (state.chartLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                electricalMetrics.forEach { (key, label) ->
+                    val metric = energyReading?.metric(key)
+                    HorizontalDivider(color = Border)
+                    DashboardRow("$label history", metric?.display() ?: "—") { onMetricHistory(key) }
+                    if (dayStart != null && metric != null) {
+                        val samples = dayTrendSamples(state, metric)
+                        if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(metric, samples, dayStart)
+                    }
+                }
+            }
+        }
+    } else PaperPanel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(temperature?.display() ?: "—", fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
             Text("Temperature", color = Blue, fontWeight = FontWeight.SemiBold)
@@ -279,10 +355,12 @@ private fun DashboardPage(
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     PaperPanel(Modifier.fillMaxWidth()) {
-        DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onMetricHistory("humidity") }
-        HorizontalDivider(color = Border)
-        DashboardRow("Temperature history", reading?.metric("temperature")?.display() ?: "View readings") { onMetricHistory("temperature") }
-        HorizontalDivider(color = Border)
+        if (electrical == null && energyReading == null) {
+            DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onMetricHistory("humidity") }
+            HorizontalDivider(color = Border)
+            DashboardRow("Temperature history", reading?.metric("temperature")?.display() ?: "View readings") { onMetricHistory("temperature") }
+            HorizontalDivider(color = Border)
+        }
         DashboardRow("Devices", "${state.nodes.size} saved") { onTab(1) }
     }
     MainAction(if (state.ble.ready) "View SD history" else "Scan for sensor", enabled = !busy) {
@@ -420,7 +498,8 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PageHeading("History", if (metricFilter == null) "${state.savedCount} readings copied from the sensor’s SD card" else "${metricFilter.replaceFirstChar { it.uppercase() }} readings copied from the sensor’s SD card")
+                    val label = electricalMetrics[metricFilter] ?: metricFilter?.replaceFirstChar { it.uppercase() }
+                    PageHeading("History", if (label == null) "${state.savedCount} readings copied from the sensor’s SD card" else "$label readings copied from the sensor’s SD card")
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NodeSelector(state, onNode)
@@ -434,10 +513,11 @@ private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int
                 }
             }
         }
-        items(state.recent, key = { "${it.record.id.nodeId.length}:${it.record.id.nodeId}${it.record.id.logId}:${it.record.id.sequence}" }) { saved ->
+        val visible = state.recent.filter { metricFilter == null || it.metric(metricFilter) != null }
+        items(visible, key = { "${it.record.id.nodeId.length}:${it.record.id.nodeId}${it.record.id.logId}:${it.record.id.sequence}" }) { saved ->
             HistoryRow(saved, metricFilter)
         }
-        if (state.recent.isEmpty()) item("empty") {
+        if (visible.isEmpty()) item("empty") {
             Text(if (state.loading) "Loading saved readings…" else "No readings saved yet.", Modifier.fillMaxWidth().clip(PanelShape).background(Grouped).padding(16.dp), color = Muted)
         }
         item("pagination") {
@@ -464,8 +544,11 @@ private fun HistoryRow(saved: SavedReading, metricFilter: String? = null) {
                     Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(saved.savedAtMs)), style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    if (metricFilter == null || metricFilter == "temperature") Text(saved.metric("temperature")?.display() ?: "—", style = MaterialTheme.typography.bodyMedium)
-                    if (metricFilter == null || metricFilter == "humidity") Text(saved.metric("humidity")?.display() ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    val metrics = if (metricFilter == null) record.metrics else listOfNotNull(saved.metric(metricFilter))
+                    metrics.take(3).forEach { metric ->
+                        val label = electricalMetrics[metric.quantity]
+                        Text(if (label == null) metric.display() else "$label ${metric.display()}", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             if (expanded) {
@@ -647,8 +730,9 @@ private fun DayTrend(metric: Metric, samples: List<Pair<SavedReading, Double>>, 
                     drawText(label, topLeft = Offset(left - label.size.width - 4.dp.toPx(), y - label.size.height / 2f))
                 }
                 val path = Path()
-                samples.sortedBy { it.first.savedAtMs }.forEachIndexed { index, (saved, value) ->
-                    val fraction = ((saved.savedAtMs - dayStart).toDouble() / 86_400_000.0).coerceIn(0.0, 1.0)
+                samples.sortedBy { it.first.record.measuredAtMs ?: it.first.savedAtMs }.forEachIndexed { index, (saved, value) ->
+                    val chartTime = saved.record.measuredAtMs ?: saved.savedAtMs
+                    val fraction = ((chartTime - dayStart).toDouble() / 86_400_000.0).coerceIn(0.0, 1.0)
                     val x = left + (right - left) * fraction.toFloat()
                     val y = bottom - ((value - low) / (high - low) * (bottom - top)).toFloat()
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)

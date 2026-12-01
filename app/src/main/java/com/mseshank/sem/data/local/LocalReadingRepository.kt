@@ -65,25 +65,28 @@ class LocalReadingRepository(context: Context, databaseName: String = "sem-local
 
     suspend fun firstSavedAt(nodeId: String?, origin: RecordOrigin): Long? = withContext(Dispatchers.IO) {
         val (where, args) = selection(nodeId, origin)
-        helper.readableDatabase.rawQuery("SELECT MIN(saved_at_ms) FROM sensor_records$where", args).use { cursor ->
+        helper.readableDatabase.rawQuery("SELECT MIN(COALESCE(measured_at_ms, saved_at_ms)) FROM sensor_records$where", args).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
         }
     }
 
     /** One representative record per 15-minute bucket keeps a full day readable and bounded. */
     suspend fun chartDay(nodeId: String?, origin: RecordOrigin, startMs: Long, endMs: Long): List<SavedReading> = withContext(Dispatchers.IO) {
-        val conditions = mutableListOf("origin = ?", "saved_at_ms >= ?", "saved_at_ms < ?")
+        // Legacy environmental data was charted by phone save time. Electrical data
+        // requires acquisition time because it can arrive days later during recovery.
+        val chartTime = "CASE WHEN log_id LIKE 'sd-energy-%' THEN measured_at_ms ELSE COALESCE(measured_at_ms, saved_at_ms) END"
+        val conditions = mutableListOf("origin = ?", "($chartTime) >= CAST(? AS INTEGER)", "($chartTime) < CAST(? AS INTEGER)")
         val args = mutableListOf(origin.name, startMs.toString(), endMs.toString())
         if (nodeId != null) { conditions += "node_id = ?"; args += nodeId }
         val where = conditions.joinToString(" AND ")
         helper.readableDatabase.rawQuery(
-            "SELECT * FROM sensor_records WHERE rowid IN (SELECT MAX(rowid) FROM sensor_records WHERE $where GROUP BY saved_at_ms / 900000) ORDER BY saved_at_ms",
+            "SELECT * FROM sensor_records WHERE rowid IN (SELECT MAX(rowid) FROM sensor_records WHERE $where GROUP BY node_id, log_id, ($chartTime) / 900000) ORDER BY ($chartTime)",
             args.toTypedArray(),
         ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.savedReading()) } }
     }
 
     suspend fun missing(summary: LogSummary, origin: RecordOrigin): List<SequenceRange> = withContext(Dispatchers.IO) {
-        if (summary.lastSequence == null || summary.sdStatus != "ready") return@withContext emptyList()
+        if (summary.lastSequence == null || !summary.historyReadable) return@withContext emptyList()
         helper.readableDatabase.rawQuery(
             "SELECT sequence FROM sensor_records WHERE node_id = ? AND log_id = ? AND origin = ? AND sequence BETWEEN ? AND ? ORDER BY sequence",
             arrayOf(summary.nodeId, summary.logId, origin.name, summary.firstSequence.toString(), summary.lastSequence.toString()),
