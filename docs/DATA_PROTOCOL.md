@@ -132,13 +132,17 @@ The ESP32 replies with the command ID after applying its output. SEM starts
 the reply timer after the final GATT write completes. A query or timeout
 never repeats a switch command. The connection must authenticate
 before its relay-enabled write characteristic accepts messages.
+The relay-enabled RX characteristic advertises the pairing descriptor
+`a002c33d-1912-4484-8c6c-1a6d7a2485da`. Clients pair first and read the
+descriptor over the authenticated encrypted link. Its value is one byte (`01`).
 Optional `loadOffWatts` and `loadOnWatts` indicate calibrated thresholds.
 Relay firmware also reports `safeMinVoltage`, `safeMaxVoltage`,
 `safeMinFrequency`, `safeMaxFrequency`, `safeMaxCurrent` and
 `safeMaxPower`. A rejected ON command or automatic OFF includes a
 `safetyTrip` reason. The relay must default OFF, refuse ON without a recent
-valid meter sample, and switch OFF when the meter disappears or any configured
-electrical limit is crossed.
+valid meter sample confirmed by SD readback, and switch OFF if metering or
+SD verification fails, an electrical limit is crossed, or the BLE session ends.
+The app can request OFF when the output is unknown within a known session.
 Only later live samples from that same log can verify electrical draw.
 
 An active Android collection service can continue saving over Bluetooth when the app screen is closed. If the phone disconnects, the ESP32 keeps logging to SD. Reconnect -> HELLO -> summaries -> persisted-gap recovery. End-to-end latency and sustained throughput need separate measurement.

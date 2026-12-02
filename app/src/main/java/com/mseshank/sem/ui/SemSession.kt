@@ -23,12 +23,14 @@ data class RelayStatus(
     val nodeId: String, val applied: Boolean?, val pending: Boolean = false,
     val loadDetected: Boolean? = null, val detail: String? = null,
     val safetyLimits: String? = null,
+    val autoSupported: Boolean = false, val autoActive: Boolean = false,
 )
 data class SemState(
     val loading: Boolean = true,
     val nodes: List<String> = emptyList(), val selectedNode: String? = null,
     val recent: List<SavedReading> = emptyList(), val savedCount: Int = 0,
     val liveLatest: SavedReading? = null, val latest: SavedReading? = null,
+    val latestEnergy: SavedReading? = null,
     val liveFresh: Boolean = false, val historyMetric: String? = null,
     val page: Int = 0, val duplicates: Int = 0, val rejected: Int = 0,
     val recovered: Int = 0,
@@ -125,18 +127,18 @@ class SemSession(private val application: Application) {
         refresh()
     }
 
-    fun switchRelay(on: Boolean) {
+    fun switchRelay(on: Boolean, auto: Boolean = false) {
         val before = state.value
         val relay = before.relay ?: return
         val session = relaySession ?: return
-        if (!before.ble.ready || relay.pending || relay.applied == null ||
+        if (!before.ble.ready || relay.pending || (on && relay.applied != false) || (auto && !relay.autoSupported) ||
             (before.selectedNode != null && relay.nodeId != before.selectedNode)) return
         val id = ++relayCommand
         val epoch = generation
         clearLoad()
         mutableState.update { it.copy(relay = relay.copy(pending = true, loadDetected = null, detail = null)) }
         relayTimeout?.cancel()
-        val sent = ble.send(RecoveryProtocol.relaySet(relay.nodeId, session, id, on), requireIdle = true) {
+        val sent = ble.send(RecoveryProtocol.relaySet(relay.nodeId, session, id, on, auto), requireIdle = true) {
             // The end of the frame has reached GATT. Start waiting for the
             // application reply only now, and never send the command again.
             if (generation == epoch && relayCommand == id && state.value.relay?.pending == true) {
@@ -257,6 +259,7 @@ class SemSession(private val application: Application) {
         val json = JSONObject(input.text)
         when (val type = json.optString("type", "LIVE_RECORD")) {
             "RELAY_STATE" -> {
+                if (input.generation != generation) return
                 require(json.get("protocolVersion") == 1)
                 val node = json.getString("nodeId")
                 val session = json.getString("session")
@@ -271,7 +274,9 @@ class SemSession(private val application: Application) {
                 require(node.isNotBlank() && node.length <= 128 && session.matches(Regex("[0-9a-f]{16}")))
                 val relay = state.value.relay
                 if (relaySession != null && (relaySession != session || relay?.nodeId != node)) return
-                if (id == 0L && relay != null && (!relayQueryPending || relay.pending)) return
+                val automaticOff = !applied && trip != null
+                if (id == 0L && relay != null && (relay.pending ||
+                    (!relayQueryPending && !automaticOff && !relay.autoActive))) return
                 if (id != 0L && (relay?.pending != true || id != relayCommand)) return
                 relayTimeout?.cancel()
                 clearLoad()
@@ -283,6 +288,7 @@ class SemSession(private val application: Application) {
                 loadCheck = if (off.isFinite() && on.isFinite() && off >= 0 && on > off && afterSequence >= 0)
                     LoadCheck(json.getString("logId"), off, on, afterSequence) else null
                 mutableState.update { it.copy(relay = RelayStatus(node, applied,
+                    autoSupported = json.optBoolean("autoSupported"), autoActive = json.optBoolean("autoActive"),
                     detail = trip?.let { reason -> "Safety trip: ${reason.replace('-', ' ')}" }, safetyLimits = limits)) }
             }
             "SUMMARY" -> {
@@ -438,15 +444,17 @@ class SemSession(private val application: Application) {
                 val snapshot = repository.snapshot(before.selectedNode, origin, 50, before.page * 50, before.historyMetric)
                 val latest = if (before.historyMetric == null && before.page == 0) snapshot.recent.firstOrNull()
                     else repository.snapshot(before.selectedNode, origin, 1).recent.firstOrNull()
+                val energy = repository.snapshot(before.selectedNode, origin, 1, 0, "voltage").recent.firstOrNull()
                 val now = SystemClock.elapsedRealtime()
                 val shouldRefreshChart = now - chartRefreshedAt >= 10_000
                 val nodes = if (shouldRefreshChart) repository.nodes(origin) else before.nodes
                 val first = if (shouldRefreshChart) repository.firstSavedAt(before.selectedNode, origin) else before.firstReadingAtMs
-                val dayStart = before.chartDayStartMs ?: first?.let(::startOfDay)
+                val dayStart = before.chartDayStartMs ?: startOfDay(System.currentTimeMillis())
                 if (revision != refreshRevision) return
                 mutableState.update { it.copy(loading = false, recent = snapshot.recent, savedCount = snapshot.count,
-                    nodes = nodes, latest = latest, firstReadingAtMs = first, chartDayStartMs = dayStart) }
-                if (dayStart != null && shouldRefreshChart) {
+                    nodes = nodes, latest = latest, latestEnergy = energy,
+                    firstReadingAtMs = first, chartDayStartMs = dayStart) }
+                if (shouldRefreshChart) {
                     deferredChartRefresh?.cancel()
                     chartDirty = false
                     val end = Calendar.getInstance().apply { timeInMillis = dayStart; add(Calendar.DATE, 1) }.timeInMillis
@@ -455,7 +463,7 @@ class SemSession(private val application: Application) {
                         chartRefreshedAt = now
                         mutableState.update { it.copy(chartReadings = chart, chartLoading = false) }
                     }
-                } else if (dayStart != null && chartDirty && deferredChartRefresh?.isActive != true) {
+                } else if (chartDirty && deferredChartRefresh?.isActive != true) {
                     // Replay can finish before the next refresh interval. Publish
                     // its final chart even if no new live messages arrive.
                     deferredChartRefresh = sessionScope.launch {

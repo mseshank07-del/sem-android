@@ -2,6 +2,7 @@
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #ifdef SEM_RELAY_GPIO
+#include <BLEDescriptor.h>
 #include <BLESecurity.h>
 #include <driver/gpio.h>
 #if !defined(SEM_ENERGY_NODE) || !defined(SEM_RELAY_ACTIVE_LEVEL)
@@ -16,7 +17,8 @@ static_assert(SEM_RELAY_GPIO != SEM_PZEM_RX && SEM_RELAY_GPIO != SEM_PZEM_TX &&
 #ifdef SEM_ENERGY_NODE
 #include <PZEM004Tv30.h>
 #include <esp_timer.h>
-#else
+#endif
+#if !defined(SEM_ENERGY_NODE) || defined(SEM_DHT_GPIO)
 #include <DHT.h>
 #endif
 #include <SD.h>
@@ -73,6 +75,21 @@ using Sample = EnvironmentSample;
 constexpr uint32_t intervalMs = 2000;
 DHT sensor(4, DHT22);
 #endif
+#if defined(SEM_ENERGY_NODE) && defined(SEM_DHT_GPIO)
+static_assert(SEM_DHT_GPIO != SEM_PZEM_RX && SEM_DHT_GPIO != SEM_PZEM_TX &&
+              SEM_DHT_GPIO != SEM_SD_CS && SEM_DHT_GPIO != SEM_SD_MOSI &&
+              SEM_DHT_GPIO != SEM_SD_MISO && SEM_DHT_GPIO != SEM_SD_SCK,
+              "DHT GPIO overlaps another peripheral");
+#ifdef SEM_RELAY_GPIO
+static_assert(SEM_DHT_GPIO != SEM_RELAY_GPIO, "DHT GPIO overlaps relay");
+#endif
+#ifndef SEM_DHT_TYPE
+#define SEM_DHT_TYPE DHT22
+#endif
+DHT sensor(SEM_DHT_GPIO, SEM_DHT_TYPE);
+uint32_t nextEnvironmentSample;
+const char *environmentStatus = "unknown";
+#endif
 struct Chunk { uint16_t size; char data[512]; };
 QueueHandle_t incoming;
 BLECharacteristic *tx;
@@ -85,12 +102,23 @@ uint32_t nextSample;
 uint32_t nextMountRetry;
 bool retryMount = false;
 #ifdef SEM_RELAY_GPIO
+constexpr char pairingDescriptorId[] = "a002c33d-1912-4484-8c6c-1a6d7a2485da";
 bool relayOn = false;
 bool relayStateDirty = false;
 uint32_t lastRelayCommand = 0;
+#ifdef SEM_LIGHT_DARK_LEVEL
+constexpr int lightPin = 5;
+static_assert(lightPin != SEM_RELAY_GPIO && lightPin != SEM_PZEM_RX && lightPin != SEM_PZEM_TX &&
+              lightPin != SEM_SD_CS && lightPin != SEM_SD_MOSI && lightPin != SEM_SD_MISO &&
+              lightPin != SEM_SD_SCK, "Light sensor pin overlaps another peripheral");
+bool relayAuto = false;
+int lightCandidate = -1;
+uint32_t lightChangedAt = 0;
+#endif
 char relaySession[17];
 const char *relayTrip = nullptr;
-uint32_t lastValidMeterAt = 0;
+bool meterVerified = false;
+constexpr uint32_t maxMeterAgeMs = 2500;
 #if !defined(SEM_SAFE_MIN_V) || !defined(SEM_SAFE_MAX_V) || !defined(SEM_SAFE_MIN_HZ) || \
     !defined(SEM_SAFE_MAX_HZ) || !defined(SEM_SAFE_MAX_A) || !defined(SEM_SAFE_MAX_W)
 #error "Relay builds require voltage, frequency, current and power safety limits."
@@ -197,7 +225,11 @@ void summarize(const Log &log) {
   else cJSON_AddNullToObject(json, "lastSequence");
   cJSON_AddStringToObject(json, "sdStatus", log.status);
   cJSON_AddBoolToObject(json, "historyReadable", log.last > 0);
+#if defined(SEM_ENERGY_NODE) && defined(SEM_DHT_GPIO)
+  cJSON_AddStringToObject(json, "sensorStatus", &log == &environmentLog ? environmentStatus : sensorStatus);
+#else
   cJSON_AddStringToObject(json, "sensorStatus", &log == &activeLog ? sensorStatus : "unknown");
+#endif
 #ifdef SEM_ENERGY_NODE
   if (&log == &activeLog) cJSON_AddStringToObject(json, "profile", "energy");
 #endif
@@ -212,7 +244,11 @@ void mountStorage() {
   retryMount = false;
 #ifdef SEM_ENERGY_NODE
   environmentLog = Log{"/sem-v1.bin", 0x314d4553, "sd"};
+#ifdef SEM_DHT_GPIO
+  mountLog<EnvironmentSample>(environmentLog, true);
+#else
   if (SD.exists(environmentLog.path)) mountLog<EnvironmentSample>(environmentLog, false);
+#endif
   activeLog = Log{"/sem-energy-v1.bin", 0x31454d53, "sd-energy"};
 #else
   activeLog = Log{"/sem-v1.bin", 0x314d4553, "sd"};
@@ -246,12 +282,48 @@ cJSON *recordMessage(const Log &log, const Record &sample, const char *type, uin
 }
 
 void sendRecord(const Log &log, const EnvironmentSample &sample, const char *type) {
-  auto *json = recordMessage(log, sample, type);
+  uint64_t measuredAt = 0;
+#ifdef SEM_ENERGY_NODE
+  if (epochAtBootMs && sample.boot == bootId) measuredAt = epochAtBootMs + sample.uptime;
+#endif
+  auto *json = recordMessage(log, sample, type, measuredAt);
   auto *metrics = cJSON_AddArrayToObject(json, "metrics");
   addMetric(metrics, "environment-01", "temperature", sample.temperature, "C");
   addMetric(metrics, "environment-01", "humidity", sample.humidity, "%");
   notify(json);
 }
+
+#if defined(SEM_ENERGY_NODE) && defined(SEM_DHT_GPIO)
+void acquireEnvironment() {
+  auto &log = environmentLog;
+  EnvironmentSample sample{};
+  sample.temperature = sensor.readTemperature();
+  sample.humidity = sensor.readHumidity();
+  const bool valid = isfinite(sample.temperature) && isfinite(sample.humidity) &&
+                     sample.humidity >= 0 && sample.humidity <= 100;
+  const char *previousStatus = environmentStatus;
+  const char *previousStorage = log.status;
+  environmentStatus = valid ? "ok" : "error";
+  if (valid && !strcmp(log.status, "ready")) {
+    sample.boot = bootId;
+    sample.uptime = millis();
+    sample.sequence = log.last + 1;
+    sample.crc = crc32(&sample, offsetof(EnvironmentSample, crc));
+    const uint64_t endOffset = sizeof(Header) + uint64_t(sample.sequence) * sizeof(sample);
+    File file = endOffset <= UINT32_MAX ? SD.open(log.path, FILE_APPEND) : File{};
+    const bool written = file && file.write(reinterpret_cast<const uint8_t *>(&sample), sizeof(sample)) == sizeof(sample);
+    if (file) { file.flush(); file.close(); }
+    EnvironmentSample readback{};
+    if (written && readSample(log, sample.sequence, readback) && !memcmp(&sample, &readback, sizeof(sample))) {
+      log.last = sample.sequence;
+      if (hello) sendRecord(log, readback, "LIVE_RECORD");
+    } else {
+      log.status = "error";
+    }
+  }
+  if (hello && (strcmp(previousStatus, environmentStatus) || strcmp(previousStorage, log.status))) summarize(log);
+}
+#endif
 
 #ifdef SEM_ENERGY_NODE
 void sendRecord(const Log &log, const EnergySample &sample, const char *type) {
@@ -292,9 +364,18 @@ const char *unsafeReason(const EnergySample &sample) {
   return nullptr;
 }
 
+bool applyRelayOutput(bool requested) {
+  const int level = requested ? SEM_RELAY_ACTIVE_LEVEL : !SEM_RELAY_ACTIVE_LEVEL;
+  if (gpio_set_level(gpio_num_t(SEM_RELAY_GPIO), level) != ESP_OK) return false;
+  relayOn = requested;
+  return true;
+}
+
 void forceRelayOff(const char *reason) {
-  gpio_set_level(gpio_num_t(SEM_RELAY_GPIO), !SEM_RELAY_ACTIVE_LEVEL);
-  relayOn = false;
+  if (!applyRelayOutput(false)) return;
+#ifdef SEM_LIGHT_DARK_LEVEL
+  relayAuto = false;
+#endif
   relayTrip = reason;
   relayStateDirty = true;
   Serial.printf("Relay safety OFF: %s\n", reason);
@@ -307,7 +388,7 @@ void acquire() {
 #ifdef SEM_ENERGY_NODE
   const bool valid = readMeter(sample);
 #ifdef SEM_RELAY_GPIO
-  lastValidMeterAt = valid ? millis() : 0;
+  meterVerified = false;
   if (relayOn) {
     if (!valid) forceRelayOff("meter-unavailable");
     else if (const char *reason = unsafeReason(sample)) forceRelayOff(reason);
@@ -334,6 +415,9 @@ void acquire() {
     Sample readback{};
     if (written && readSample(activeLog, sample.sequence, readback) && !memcmp(&sample, &readback, sizeof(sample))) {
       activeLog.last = sample.sequence;
+#ifdef SEM_RELAY_GPIO
+      meterVerified = true;
+#endif
 #ifdef SEM_ENERGY_NODE
       Serial.printf("SD #%lu: %.1f V, %.3f A, %.1f Hz, %.1f W, %.3f kWh\n",
          (unsigned long)activeLog.last, readback.voltage, readback.current, readback.frequency, readback.power, readback.energy);
@@ -349,6 +433,9 @@ void acquire() {
       nextMountRetry = millis() + 5000;
     }
   }
+#ifdef SEM_RELAY_GPIO
+  if (relayOn && !meterVerified) forceRelayOff("meter-unverified");
+#endif
   if (strcmp(previousSd, activeLog.status) || strcmp(previousSensor, sensorStatus)) {
     Serial.printf("SD: %s, sensor: %s\n", activeLog.status, sensorStatus);
     if (hello) summarize(activeLog);
@@ -366,6 +453,10 @@ void reportRelay(uint32_t commandId = 0) {
   cJSON_AddStringToObject(json, "session", relaySession);
   cJSON_AddNumberToObject(json, "commandId", commandId);
   cJSON_AddBoolToObject(json, "applied", relayOn);
+#ifdef SEM_LIGHT_DARK_LEVEL
+  cJSON_AddBoolToObject(json, "autoSupported", true);
+  cJSON_AddBoolToObject(json, "autoActive", relayAuto);
+#endif
   cJSON_AddNumberToObject(json, "afterSequence", activeLog.last);
   cJSON_AddNumberToObject(json, "safeMinVoltage", SEM_SAFE_MIN_V);
   cJSON_AddNumberToObject(json, "safeMaxVoltage", SEM_SAFE_MAX_V);
@@ -381,6 +472,37 @@ void reportRelay(uint32_t commandId = 0) {
   notify(json);
 }
 
+const char *relayOnBlock() {
+  EnergySample latest{};
+  if (strcmp(activeLog.status, "ready")) return "meter-sd-not-ready";
+  if (strcmp(sensorStatus, "ok")) return "meter-unavailable";
+  if (!meterVerified || !readSample(activeLog, activeLog.last, latest)) return "meter-unverified";
+  if (latest.boot != bootId || millis() - latest.uptime > maxMeterAgeMs) return "meter-reading-stale";
+  return unsafeReason(latest);
+}
+
+#ifdef SEM_LIGHT_DARK_LEVEL
+void updateAutoRelay() {
+  if (!relayAuto || !hello || !connected || changed) return;
+  const int level = digitalRead(lightPin);
+  if (level != lightCandidate) {
+    lightCandidate = level;
+    lightChangedAt = millis();
+    return;
+  }
+  if (millis() - lightChangedAt < 2000) return;
+  const bool requested = level == SEM_LIGHT_DARK_LEVEL;
+  if (requested == relayOn) return;
+  if (requested) {
+    if (const char *reason = relayOnBlock()) {
+      forceRelayOff(reason);
+      return;
+    }
+  }
+  if (applyRelayOutput(requested)) relayStateDirty = true;
+}
+#endif
+
 void setRelay(cJSON *json) {
   // RX is protected by authenticated BLE encryption. Session and increasing
   // command IDs also prevent an old request from executing on a later link.
@@ -389,26 +511,29 @@ void setRelay(cJSON *json) {
   double id = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(json, "commandId"));
   if (!cJSON_IsBool(desired) || id < 1 || id > UINT32_MAX || floor(id) != id || id < lastRelayCommand) return;
   if (id > lastRelayCommand) {
+#ifdef SEM_LIGHT_DARK_LEVEL
+    const bool automatic = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "auto"));
+    relayAuto = false;
+    if (automatic) {
+      if (!applyRelayOutput(false)) return;
+      relayTrip = relayOnBlock();
+      relayAuto = relayTrip == nullptr;
+      lightCandidate = -1;
+      lastRelayCommand = uint32_t(id);
+      reportRelay(lastRelayCommand);
+      return;
+    }
+#endif
     const bool requested = cJSON_IsTrue(desired);
     if (requested) {
-      EnergySample latest{};
-      if (strcmp(sensorStatus, "ok") || !lastValidMeterAt || millis() - lastValidMeterAt > 2500 ||
-          !readSample(activeLog, activeLog.last, latest)) {
-        relayTrip = "meter-unavailable";
-        lastRelayCommand = uint32_t(id);
-        reportRelay(lastRelayCommand);
-        return;
-      }
-      if (const char *reason = unsafeReason(latest)) {
+      if (const char *reason = relayOnBlock()) {
         relayTrip = reason;
         lastRelayCommand = uint32_t(id);
         reportRelay(lastRelayCommand);
         return;
       }
     }
-    if (gpio_set_level(gpio_num_t(SEM_RELAY_GPIO), requested ? SEM_RELAY_ACTIVE_LEVEL : !SEM_RELAY_ACTIVE_LEVEL) != ESP_OK)
-      return;
-    relayOn = requested;
+    if (!applyRelayOutput(requested)) return;
     relayTrip = nullptr;
     relayStateDirty = false;
     lastRelayCommand = uint32_t(id);
@@ -468,6 +593,13 @@ class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *) override { changed = true; connected = true; }
   void onDisconnect(BLEServer *) override { connected = false; changed = true; }
 };
+#ifdef SEM_RELAY_GPIO
+class RelaySecurityCallbacks : public BLESecurityCallbacks {
+  void onPassKeyNotify(uint32_t pin) override {
+    Serial.printf("SEM pairing PIN: %06lu\n", static_cast<unsigned long>(pin));
+  }
+};
+#endif
 class RxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *characteristic) override {
     const String bytes = characteristic->getValue();
@@ -488,13 +620,17 @@ void setup() {
   gpio_set_direction(gpio_num_t(SEM_RELAY_GPIO), GPIO_MODE_OUTPUT);
 #endif
   Serial.begin(115200);
+#ifdef SEM_LIGHT_DARK_LEVEL
+  pinMode(lightPin, SEM_LIGHT_DARK_LEVEL == LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
+#endif
   bootId = esp_random();
   snprintf(node, sizeof(node), "sem-%012llx", (unsigned long long)ESP.getEfuseMac());
   command.reserve(700);
 #ifdef SEM_ENERGY_NODE
   static PZEM004Tv30 pzem(Serial2, SEM_PZEM_RX, SEM_PZEM_TX);
   meter = &pzem;
-#else
+#endif
+#if !defined(SEM_ENERGY_NODE) || defined(SEM_DHT_GPIO)
   sensor.begin();
 #endif
   SPI.begin(SEM_SD_SCK, SEM_SD_MISO, SEM_SD_MOSI, SEM_SD_CS);
@@ -519,15 +655,25 @@ void setup() {
 #endif
   auto *rx = service->createCharacteristic(rxId, writeProperties);
 #ifdef SEM_RELAY_GPIO
-  BLESecurity::setAuthenticationMode(true, true, true);
+  // Android discovers this marker and pairs before sending any commands.
+  auto *pairing = new BLEDescriptor(pairingDescriptorId, 1);
+  const uint8_t required = 1;
+  pairing->setValue(&required, sizeof(required));
+#if defined(CONFIG_NIMBLE_ENABLED)
+  pairing->setAccessPermissions(ESP_GATT_PERM_READ | ESP_GATT_PERM_READ_ENCRYPTED | ESP_GATT_PERM_READ_ENC_MITM);
+#else
+  pairing->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
+#endif
+  rx->addDescriptor(pairing);
   BLESecurity::setCapability(ESP_IO_CAP_OUT);
-  const auto passkey = esp_random() % 900000 + 100000;
-  BLESecurity::setPassKey(true, passkey);
+  BLESecurity::setAuthenticationMode(true, true, true);
+  BLESecurity::setForceAuthentication(false);
+  const uint32_t pin = BLESecurity::setPassKey(true, esp_random() % 1000000);
+  BLEDevice::setSecurityCallbacks(new RelaySecurityCallbacks());
+  Serial.printf("SEM pairing PIN: %06lu\n", static_cast<unsigned long>(pin));
 #if defined(CONFIG_BLUEDROID_ENABLED)
-  BLESecurity::setEncryptionLevel(ESP_BLE_SEC_ENCRYPT_MITM);
   rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
 #endif
-  Serial.printf("Local BLE pairing PIN for this boot: %06lu\n", (unsigned long)passkey);
 #endif
   rx->setCallbacks(new RxCallbacks());
   service->start();
@@ -544,6 +690,10 @@ void loop() {
     command = "";
     discard = false;
 #ifdef SEM_RELAY_GPIO
+    if (relayOn) forceRelayOff("connection-lost");
+#ifdef SEM_LIGHT_DARK_LEVEL
+    relayAuto = false;
+#endif
     snprintf(relaySession, sizeof(relaySession), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
     lastRelayCommand = 0;
 #endif
@@ -566,14 +716,23 @@ void loop() {
   }
   if (int32_t(millis() - nextSample) >= 0) {
     acquire();
-#ifdef SEM_RELAY_GPIO
-    if (relayStateDirty && hello && connected) {
-      relayStateDirty = false;
-      reportRelay();
-    }
-#endif
     nextSample = millis() + intervalMs;
   }
+#if defined(SEM_ENERGY_NODE) && defined(SEM_DHT_GPIO)
+  if (int32_t(millis() - nextEnvironmentSample) >= 0) {
+    acquireEnvironment();
+    nextEnvironmentSample = millis() + 2500;
+  }
+#endif
+#ifdef SEM_RELAY_GPIO
+#ifdef SEM_LIGHT_DARK_LEVEL
+  updateAutoRelay();
+#endif
+  if (relayStateDirty && hello && connected && !changed) {
+    relayStateDirty = false;
+    reportRelay();
+  }
+#endif
   if (retryMount && !replay.log && int32_t(millis() - nextMountRetry) >= 0) {
     nextMountRetry = millis() + 5000;
     SD.end();

@@ -154,7 +154,7 @@ fun SemScreen(model: SemSession) {
                     ) {
                         when (tab) {
                             0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab, model::selectChartDay,
-                                model::switchRelay, model::refreshRelay) { metric -> selectTab(2, metric) }
+                                { model.switchRelay(it) }, { model.switchRelay(false, auto = true) }, model::refreshRelay) { metric -> selectTab(2, metric) }
                             1 -> DevicesPage(
                                 state, pendingAddress == null, ::scan, model::disconnect,
                                 openSettings = { action ->
@@ -238,19 +238,16 @@ private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateForm
 @Composable
 private fun DashboardPage(
     state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit,
-    onChartDay: (Long) -> Unit, onRelay: (Boolean) -> Unit, refreshRelay: () -> Unit,
+    onChartDay: (Long) -> Unit, onRelay: (Boolean) -> Unit, onAuto: () -> Unit, refreshRelay: () -> Unit,
     onMetricHistory: (String) -> Unit,
 ) {
-    var confirmRelayOn by remember { mutableStateOf(false) }
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
-    val temperature = reading?.metric("temperature")
-    val humidity = reading?.metric("humidity")
     val electrical = state.summaries.values.firstOrNull {
         (it.profile == "energy" || it.logId.startsWith("sd-energy-")) &&
             (state.selectedNode == null || it.nodeId == state.selectedNode)
     }
-    val energyReading = reading?.takeIf { row ->
+    val energyReading = listOfNotNull(reading, state.latestEnergy).firstOrNull { row ->
         (electrical == null || row.record.id.nodeId == electrical.nodeId) &&
             row.record.metrics.any { it.quantity in electricalMetrics }
     }
@@ -258,7 +255,7 @@ private fun DashboardPage(
     val dayStart = state.chartDayStartMs
     val dayLabel = dayStart?.let { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(it)) } ?: "Choose date"
     fun openCalendar() {
-        val selected = Calendar.getInstance().apply { timeInMillis = dayStart ?: state.firstReadingAtMs ?: System.currentTimeMillis() }
+        val selected = Calendar.getInstance().apply { timeInMillis = dayStart ?: System.currentTimeMillis() }
         DatePickerDialog(context, { _, year, month, day ->
             val chosen = Calendar.getInstance().apply { set(year, month, day, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
             onChartDay(chosen)
@@ -276,30 +273,38 @@ private fun DashboardPage(
         Text("${reading?.record?.id?.nodeId ?: "SEM"} · $dayLabel · v${BuildConfig.VERSION_NAME}", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
     val relay = state.relay?.takeIf { state.selectedNode == null || state.selectedNode == it.nodeId }
-    if (state.ble.ready && relay != null) {
+    val controlsReady = state.ble.ready && relay != null && !relay.pending
+    var confirmRelayOn by remember(relay?.nodeId, controlsReady, relay?.applied) { mutableStateOf(false) }
+    if (relay != null || electrical != null || energyReading != null) {
         PaperPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Bulb relay", fontWeight = FontWeight.SemiBold)
                 Text(when {
+                    !state.ble.ready -> "Connect to an energy node to control the relay"
+                    relay == null -> "Relay control unavailable on this connection"
                     relay.pending -> "Waiting for device confirmation"
                     relay.applied == true -> "Relay output ON"
                     relay.applied == false -> "Relay output OFF"
                     else -> "Relay output unknown"
                 })
-                Text(when (relay.loadDetected) {
-                    true -> "Measured load detected"
-                    false -> "No measurable load"
-                    null -> "Measured load unknown"
-                }, color = Muted, style = MaterialTheme.typography.bodySmall)
-                relay.detail?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
-                relay.safetyLimits?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                if (relay != null && state.ble.ready) {
+                    Text(when (relay.loadDetected) {
+                        true -> "Measured load detected"
+                        false -> "No measurable load"
+                        null -> "Measured load unknown"
+                    }, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    relay.detail?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    relay.safetyLimits?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (relay.applied == null && !relay.pending) {
-                        OutlinedButton(onClick = refreshRelay) { Text("Check relay") }
-                    } else {
-                        OutlinedButton(onClick = { confirmRelayOn = true }, enabled = !relay.pending && relay.applied == false) { Text("Turn on") }
-                        OutlinedButton(onClick = { onRelay(false) }, enabled = !relay.pending && relay.applied == true) { Text("Turn off") }
+                    OutlinedButton(onClick = { confirmRelayOn = true }, enabled = controlsReady && relay?.applied == false) { Text("Turn on") }
+                    OutlinedButton(onClick = { onRelay(false) }, enabled = controlsReady && (relay?.applied != false || relay.autoActive)) { Text("Turn off") }
+                    OutlinedButton(onClick = onAuto, enabled = controlsReady && relay?.autoSupported == true && !relay.autoActive) {
+                        Text(if (relay?.autoActive == true) "Auto on" else "Auto")
                     }
+                }
+                if (controlsReady && relay?.applied == null) {
+                    TextButton(onClick = refreshRelay) { Text("Check relay") }
                 }
             }
         }
@@ -343,36 +348,9 @@ private fun DashboardPage(
                 }
             }
         }
-    } else PaperPanel(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(temperature?.display() ?: "—", fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
-            Text("Temperature", color = Blue, fontWeight = FontWeight.SemiBold)
-            Text(
-                reading?.let { "Last reading ${timeLabel(it.savedAtMs)}" } ?: "No readings saved yet",
-                style = MaterialTheme.typography.bodySmall, color = Muted,
-            )
-            if (state.chartLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (dayStart != null && temperature != null) {
-                val samples = dayTrendSamples(state, temperature)
-                if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(temperature, samples, dayStart)
-            }
-            HorizontalDivider(color = Border)
-            Text(humidity?.display() ?: "—", fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-            Text("Humidity", color = Blue, fontWeight = FontWeight.SemiBold)
-            if (dayStart != null && humidity != null) {
-                val samples = dayTrendSamples(state, humidity)
-                if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(humidity, samples, dayStart)
-            }
-        }
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     PaperPanel(Modifier.fillMaxWidth()) {
-        if (electrical == null && energyReading == null) {
-            DashboardRow("Humidity history", reading?.metric("humidity")?.display() ?: "View readings") { onMetricHistory("humidity") }
-            HorizontalDivider(color = Border)
-            DashboardRow("Temperature history", reading?.metric("temperature")?.display() ?: "View readings") { onMetricHistory("temperature") }
-            HorizontalDivider(color = Border)
-        }
         DashboardRow("Devices", "${state.nodes.size} saved") { onTab(1) }
     }
     MainAction(if (state.ble.ready) "View SD history" else "Scan for sensor", enabled = !busy) {
@@ -449,7 +427,7 @@ private fun DevicesPage(
             )
             Text(
                 if (scanning) "Searching for $scanSeconds seconds…"
-                else if (state.ble.ready || busy || state.ble.phase != "Disconnected") state.ble.detail else "Scan takes about 10 seconds",
+                else state.ble.detail,
                 color = Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
             )
         }

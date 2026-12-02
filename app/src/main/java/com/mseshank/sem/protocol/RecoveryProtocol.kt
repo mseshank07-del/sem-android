@@ -65,9 +65,9 @@ object RecoveryProtocol {
 
     fun hello(): String = base("HELLO").put("phoneTimeMs", System.currentTimeMillis()).toString()
     fun relayQuery(node: String): String = base("GET_RELAY_STATE").put("nodeId", node).toString()
-    fun relaySet(node: String, session: String, id: Long, on: Boolean): String =
+    fun relaySet(node: String, session: String, id: Long, on: Boolean, auto: Boolean = false): String =
         base("SET_RELAY").put("nodeId", node).put("session", session)
-            .put("commandId", id).put("desired", on).toString()
+            .put("commandId", id).put("desired", on).apply { if (auto) put("auto", true) }.toString()
     fun request(summary: LogSummary, range: SequenceRange): String = base("HISTORY_REQUEST").apply {
         put("nodeId", summary.nodeId); put("logId", summary.logId)
         put("fromSequence", range.first); put("toSequence", range.last)

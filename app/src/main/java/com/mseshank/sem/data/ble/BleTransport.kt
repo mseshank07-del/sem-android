@@ -6,13 +6,17 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.*
 import android.bluetooth.le.*
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.mseshank.sem.protocol.WireFrame
@@ -33,6 +37,7 @@ class BleTransport(private val context: Context) : Closeable {
         val WRITE: UUID = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
         val NOTIFY: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
         private val CCC = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private val PAIRING = UUID.fromString("a002c33d-1912-4484-8c6c-1a6d7a2485da")
         fun permissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -57,6 +62,7 @@ class BleTransport(private val context: Context) : Closeable {
     private var retries = 0
     private var operationTimeout: Runnable? = null
     private var retryTask: Runnable? = null
+    private var bondReceiver: BroadcastReceiver? = null
     private var closed = false
 
     private fun publish(phase: String, detail: String, ready: Boolean = false) {
@@ -141,7 +147,9 @@ class BleTransport(private val context: Context) : Closeable {
         override fun onConnectionStateChange(device: BluetoothGatt, status: Int, newState: Int) {
             if (device !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                failed("Node disconnected (status $status). Saved readings remain available."); return
+                if (bondReceiver != null) pairingFailed("The node disconnected while Android was pairing ($status).")
+                else failed("Node disconnected (status $status). Saved readings remain available.")
+                return
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 publish("Preparing", "Negotiating transfer size and discovering services…")
@@ -167,19 +175,24 @@ class BleTransport(private val context: Context) : Closeable {
                 reconnectAddress = null; failed("Incompatible firmware: SEM notify/write service is missing"); return
             }
             writeCharacteristic = writer
-            try {
-                if (!device.setCharacteristicNotification(notify, true)) { failed("Could not enable notifications"); return }
-                val ok = if (Build.VERSION.SDK_INT >= 33)
-                    device.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
-                else { descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; device.writeDescriptor(descriptor) }
-                if (ok) armTimeout("Notification setup timed out", 10_000) else failed("Notification setup was refused")
-            } catch (_: SecurityException) { failed("Bluetooth permission changed") }
+            val pairing = writer.getDescriptor(PAIRING)
+            if (pairing == null) subscribe(device, notify, descriptor)
+            else prepareSecureLink(device, pairing)
+        }
+        override fun onDescriptorRead(device: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int,
+                                      value: ByteArray) {
+            if (device !== gatt || descriptor.uuid != PAIRING) return
+            secureLinkChecked(device, status, value)
+        }
+        override fun onDescriptorRead(device: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (Build.VERSION.SDK_INT < 33) onDescriptorRead(device, descriptor, status, descriptor.value ?: byteArrayOf())
         }
         override fun onDescriptorWrite(device: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (device !== gatt || descriptor.uuid != CCC) return
             clearTimeout()
             if (status != BluetoothGatt.GATT_SUCCESS) { failed("Notification subscription failed"); return }
-            retries = 0
+            // Short-lived attempts must share the same retry budget.
+            handler.postDelayed({ if (device === gatt && state.value.ready) retries = 0 }, 30_000)
             publish("Connected", "Saving SD-confirmed readings in the background", true)
             onReady()
         }
@@ -196,6 +209,90 @@ class BleTransport(private val context: Context) : Closeable {
             writes.removeFirstOrNull()?.onWritten?.invoke()
             writeNext()
         }
+    }
+
+    private fun prepareSecureLink(device: BluetoothGatt, descriptor: BluetoothGattDescriptor) {
+        try {
+            val peer = device.device
+            if (peer.bondState == BluetoothDevice.BOND_BONDED) {
+                verifySecureLink(device, descriptor)
+                return
+            }
+            publish("Preparing", "Pair with the node using the PIN shown on its USB console.")
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val changedPeer = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    if (device !== gatt || changedPeer?.address != peer.address) return
+                    when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
+                        BluetoothDevice.BOND_BONDED -> if (peer.bondState == BluetoothDevice.BOND_BONDED) {
+                            stopWatchingBond()
+                            verifySecureLink(device, descriptor)
+                        }
+                        BluetoothDevice.BOND_NONE -> if (peer.bondState == BluetoothDevice.BOND_NONE &&
+                            intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR) == BluetoothDevice.BOND_BONDING) {
+                            pairingFailed("Bluetooth pairing did not complete.")
+                        }
+                    }
+                }
+            }
+            // The Bluetooth system service sends this broadcast from its own UID.
+            ContextCompat.registerReceiver(context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED)
+            bondReceiver = receiver
+            when (peer.bondState) {
+                BluetoothDevice.BOND_BONDED -> {
+                    stopWatchingBond()
+                    verifySecureLink(device, descriptor)
+                }
+                BluetoothDevice.BOND_BONDING -> armPairingTimeout()
+                else -> if (peer.createBond()) armPairingTimeout() else pairingFailed("Android could not start pairing.")
+            }
+        } catch (_: SecurityException) { pairingFailed("Bluetooth permission changed.") }
+    }
+
+    private fun armPairingTimeout() {
+        operationTimeout = Runnable { pairingFailed("Pairing timed out. Enter the node PIN when Android asks.") }
+            .also { handler.postDelayed(it, 60_000) }
+    }
+
+    private fun verifySecureLink(device: BluetoothGatt, descriptor: BluetoothGattDescriptor) {
+        clearTimeout()
+        try {
+            if (device.readDescriptor(descriptor)) armTimeout("Could not verify the secure Bluetooth link", 30_000)
+            else pairingFailed("Android refused to verify the secure Bluetooth link.")
+        } catch (_: SecurityException) { pairingFailed("Bluetooth permission changed.") }
+    }
+
+    private fun secureLinkChecked(device: BluetoothGatt, status: Int, value: ByteArray) {
+        clearTimeout()
+        if (status != BluetoothGatt.GATT_SUCCESS || !value.contentEquals(byteArrayOf(1))) {
+            pairingFailed("The node could not verify the Bluetooth bond ($status).")
+            return
+        }
+        val notify = device.getService(SERVICE)?.getCharacteristic(NOTIFY)
+        val descriptor = notify?.getDescriptor(CCC)
+        if (descriptor == null) { failed("Notification descriptor is missing"); return }
+        subscribe(device, notify, descriptor)
+    }
+
+    private fun pairingFailed(detail: String) {
+        reconnectAddress = null
+        failed(detail)
+    }
+
+    private fun stopWatchingBond() {
+        bondReceiver?.let(context::unregisterReceiver)
+        bondReceiver = null
+    }
+
+    private fun subscribe(device: BluetoothGatt, notify: BluetoothGattCharacteristic, descriptor: BluetoothGattDescriptor) {
+        try {
+            if (!device.setCharacteristicNotification(notify, true)) { failed("Could not enable notifications"); return }
+            val ok = if (Build.VERSION.SDK_INT >= 33)
+                device.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
+            else { descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; device.writeDescriptor(descriptor) }
+            if (ok) armTimeout("Notification setup timed out", 10_000) else failed("Notification setup was refused")
+        } catch (_: SecurityException) { failed("Bluetooth permission changed") }
     }
 
     private fun discover(device: BluetoothGatt) {
@@ -243,6 +340,7 @@ class BleTransport(private val context: Context) : Closeable {
         } else { publish("Disconnected", reason + " Tap Scan or Connect to retry.") }
     }
     private fun closeGatt() {
+        stopWatchingBond()
         clearTimeout(); writes.clear(); writing = false; payloadSize = 20; writeCharacteristic = null
         val old = gatt; gatt = null
         try { old?.disconnect() } catch (_: SecurityException) { }
