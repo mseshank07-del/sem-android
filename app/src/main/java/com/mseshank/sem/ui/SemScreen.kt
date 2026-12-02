@@ -154,7 +154,7 @@ fun SemScreen(model: SemSession) {
                     ) {
                         when (tab) {
                             0 -> DashboardPage(state, model::selectNode, ::scan, ::selectTab, model::selectChartDay,
-                                { model.switchRelay(it) }, { model.switchRelay(false, auto = true) }, model::refreshRelay) { metric -> selectTab(2, metric) }
+                                { model.switchRelay(it) }, { model.switchRelay(false, auto = true) }, model::refreshRelay)
                             1 -> DevicesPage(
                                 state, pendingAddress == null, ::scan, model::disconnect,
                                 openSettings = { action ->
@@ -239,7 +239,6 @@ private fun timeLabel(value: Long): String = DateFormat.getTimeInstance(DateForm
 private fun DashboardPage(
     state: SemState, onNode: (String?) -> Unit, scan: () -> Unit, onTab: (Int) -> Unit,
     onChartDay: (Long) -> Unit, onRelay: (Boolean) -> Unit, onAuto: () -> Unit, refreshRelay: () -> Unit,
-    onMetricHistory: (String) -> Unit,
 ) {
     val reading = state.liveLatest ?: state.latest
     val busy = state.ble.phase in listOf("Scanning", "Connecting", "Preparing", "Reconnecting")
@@ -319,34 +318,36 @@ private fun DashboardPage(
         )
     }
     if (electrical != null || energyReading != null) {
-        PaperPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Electrical readings", fontWeight = FontWeight.SemiBold)
-                val status = when {
-                    electrical?.sdStatus == "error" -> "SD card error"
-                    electrical?.sdStatus == "missing" -> "SD card unavailable"
-                    electrical?.sensorStatus == "error" -> "Meter unavailable"
-                    state.liveFresh && state.liveLatest?.record?.id == energyReading?.record?.id && energyReading != null -> "Live · SD confirmed"
-                    energyReading != null -> "Last saved · SD confirmed"
-                    else -> "Waiting for a verified SD reading"
-                }
-                Text(status, color = Muted, style = MaterialTheme.typography.bodySmall)
-                if (energyReading != null) {
-                    val measured = energyReading.record.measuredAtMs
-                    Text(measured?.let { "Measured ${DateFormat.getDateTimeInstance().format(Date(it))}" }
-                        ?: "Measurement time unavailable · saved in History", color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-                if (state.chartLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                electricalMetrics.forEach { (key, label) ->
-                    val metric = energyReading?.metric(key)
-                    HorizontalDivider(color = Border)
-                    DashboardRow("$label history", metric?.display() ?: "—") { onMetricHistory(key) }
-                    if (dayStart != null && metric != null) {
-                        val samples = dayTrendSamples(state, metric)
-                        if (samples.isEmpty()) NoReadingsForDay(dayLabel) else DayTrend(metric, samples, dayStart)
-                    }
-                }
+    }
+    val meterNode = state.selectedNode ?: electrical?.nodeId ?: energyReading?.record?.id?.nodeId
+    val liveMeter = state.liveLatest?.takeIf {
+        state.ble.ready && state.liveFresh && it.record.id.nodeId == meterNode && it.metric("voltage") != null
+    }
+    val savedCounters = state.chartReadings
+        .filter { it.record.id.nodeId == meterNode }
+        .mapNotNull { row -> row.metric("energy_total")?.let { row.record.id to it.value } }
+        .groupBy { it.first.logId }
+        .values.singleOrNull()?.sortedBy { it.first.sequence }.orEmpty()
+    val historyEnergy = if (savedCounters.size >= 2 &&
+        savedCounters.zipWithNext().all { (first, next) -> next.second >= first.second }
+    ) savedCounters.last().second - savedCounters.first().second else null
+    val exampleRate = 8.0
+    PaperPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Live meter", fontWeight = FontWeight.SemiBold)
+            if (liveMeter == null) Text("Waiting for live meter readings", color = Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MeterGauge("Voltage", liveMeter?.metric("voltage"), 260.0, Modifier.weight(1f))
+                MeterGauge("Current", liveMeter?.metric("current"), 1.0, Modifier.weight(1f))
             }
+            Text("Total active power  ${liveMeter?.metric("active_power")?.display() ?: "—"}")
+            HorizontalDivider(color = Border)
+            Text("Estimated cost · $dayLabel", fontWeight = FontWeight.SemiBold)
+            Text(if (state.chartLoading) "Loading meter history…"
+                else if (historyEnergy == null) "Need two saved energy readings from the same meter log."
+                else String.format(Locale.getDefault(), "%.3f kWh · ₹%.2f", historyEnergy, historyEnergy * exampleRate))
+            Text("Example rate ₹8/kWh · covers recorded intervals and all loads measured by this meter.",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
     if (state.loading && reading == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -360,6 +361,83 @@ private fun DashboardPage(
         }
     }
     if (state.nodes.size > 1 || state.selectedNode != null) NodeSelector(state, onNode)
+}
+
+@Composable
+private fun MeterGauge(label: String, metric: Metric?, maximum: Double, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth().height(60.dp)) {
+            val diameter = minOf(size.width, size.height * 2) - 8.dp.toPx()
+            if (diameter <= 0) return@Canvas
+            val origin = Offset((size.width - diameter) / 2, 4.dp.toPx())
+            val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+            val stroke = Stroke(6.dp.toPx())
+            drawArc(Border, 180f, 180f, false, origin, arcSize, style = stroke)
+            if (metric != null) {
+                val sweep = (metric.value / maximum).coerceIn(0.0, 1.0).toFloat() * 180f
+                drawArc(Blue, 180f, sweep, false, origin, arcSize, style = stroke)
+            }
+        }
+        Text(metric?.display() ?: "—", fontWeight = FontWeight.SemiBold)
+        Text(label, color = Muted)
+    }
+}
+
+@Composable
+private fun DemoBulbReport() {
+    var expanded by remember { mutableStateOf(false) }
+    PaperPanel(Modifier.fillMaxWidth()) {
+        DashboardRow("48-hour bulb demo", if (expanded) "Hide" else "View") { expanded = !expanded }
+        if (expanded) {
+            val end = Calendar.getInstance().apply {
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val hourMs = 3_600_000L
+            val start = end - 48 * hourMs
+            val sampleTimes = (0 until 48).map { start + it * hourMs }
+            val voltage = List(48) { 226.0 + (it * 7 % 13) }
+            val current = sampleTimes.map { time ->
+                val hour = Calendar.getInstance().apply { timeInMillis = time }.get(Calendar.HOUR_OF_DAY)
+                if (hour >= 18 || hour < 6) 0.045 else 0.0
+            }
+            val powerFactor = 0.90
+            val watts = voltage.zip(current) { v, a -> v * a * powerFactor }
+            val energyKWh = watts.sum() / 1000.0
+            val rate = 8.0
+            val period = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Simulated readings · illustrative values", fontWeight = FontWeight.SemiBold)
+                Text("${period.format(Date(start))} – ${period.format(Date(end))} · hourly")
+                Text("Voltage · V")
+                DemoHourlyChart(voltage, "Voltage", 224.0, 240.0)
+                Text("Current · A")
+                DemoHourlyChart(current, "Current", 0.0, 0.05)
+                Text("Left: start · Middle: 24 hours · Right: end", style = MaterialTheme.typography.bodySmall)
+                Text(String.format(Locale.getDefault(), "Average power while on: %.2f W", watts.sum() / current.count { it > 0.0 }))
+                Text(String.format(Locale.getDefault(), "Energy: %.3f kWh (units) · Estimated cost: ₹%.2f", energyKWh, energyKWh * rate))
+                Text("Uses V × A × 0.90 assumed power factor and ₹8/kWh example rate. Energy sums 48 one-hour intervals.",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DemoHourlyChart(values: List<Double>, label: String, minimum: Double, maximum: Double) {
+    Text("$maximum / $minimum", style = MaterialTheme.typography.bodySmall, color = Muted)
+    Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "$label over 48 hours" }) {
+        val path = Path()
+        val step = size.width / values.size
+        values.forEachIndexed { index, value ->
+            val x = index * step
+            val y = size.height - ((value - minimum) / (maximum - minimum)).toFloat() * size.height
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            path.lineTo(x + step, y)
+        }
+        drawPath(path, Blue, style = Stroke(2.dp.toPx()))
+    }
 }
 
 @Composable
@@ -485,6 +563,7 @@ private fun DevicesPage(
 private fun HistoryPage(state: SemState, onNode: (String?) -> Unit, onPage: (Int) -> Unit, modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, metricFilter: String?, export: () -> Unit, onExportExcel: () -> Unit) {
     val scope = rememberCoroutineScope()
     LazyColumn(modifier, state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
+        if (metricFilter == null) item("energy-demo") { DemoBulbReport() }
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

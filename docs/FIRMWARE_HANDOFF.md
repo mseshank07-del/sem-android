@@ -38,6 +38,8 @@
 
 The Android app is prepared for the version 1 contract in [DATA_PROTOCOL.md](DATA_PROTOCOL.md). The [ESP32-S3 SPI microSD firmware](../firmware/SemSdNode/SemSdNode.cpp) compiles against Arduino ESP32 3.3.12 with the DHT and Adafruit Unified Sensor libraries.
 
+For the current LDR module, the energy-node build uses `-DSEM_LIGHT_DARK_LEVEL=HIGH`. GPIO5 reads the module's digital output. A stable HIGH requests relay ON in Auto mode.
+
 For the combined energy and environment build, add `-DSEM_DHT_GPIO=5` to the existing energy-node flags. The default decoder is DHT22. Add `-DSEM_DHT_TYPE=DHT11` if the sensor is labeled DHT11. Use a 3.3 V-compatible sensor or breakout. Connect DATA to GPIO5, VCC to 3V3, and GND to ESP32 GND. A bare sensor needs a DATA pull-up to 3V3. Environment records go to the existing separate environment log and are independent of the relay safety checks.
 
 For the hardware build, set `SEM_SD_SCK`, `SEM_SD_MISO`, `SEM_SD_MOSI` and `SEM_SD_CS` as compiler definitions using the verified SPI wiring. The sketch uses GPIO 4 and DHT22 decoding based on the earlier candidate. Confirm those settings on the physical sensor before using its readings. An SDMMC-connected slot needs a different storage setup.
